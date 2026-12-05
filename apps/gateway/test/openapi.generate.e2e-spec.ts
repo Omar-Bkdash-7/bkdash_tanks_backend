@@ -29,6 +29,7 @@ import {
   operationNameFor,
   pruneUnusedSchemas,
   unresolvedRefs,
+  untypedParameters,
   type DocumentLike,
   type OperationModels,
 } from '../src/openapi-components.js';
@@ -548,6 +549,13 @@ describe.skipIf(!OUTPUT)('the /v1 contract is generated from the gateway', () =>
       'every request body and success response is a named $ref',
     ).toEqual([]);
     expect(unresolvedRefs(contract), 'every $ref resolves to a component').toEqual([]);
+    // P2.1: a parameter published with `schema: {}` cannot be typed by a
+    // client generator, which then skips the operation entirely (six routes
+    // were dropped before this gate).
+    expect(
+      untypedParameters(contract),
+      'every parameter names its schema type',
+    ).toEqual([]);
 
     // The count gate: the document is exactly the gateway's routes. The one
     // route outside the /v1 client surface is the `GET /v1` identity canary.

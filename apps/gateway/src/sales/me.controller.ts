@@ -536,15 +536,19 @@ export class MeController {
       'item with its quantity tiers, joined with inventory’s availability at ' +
       'one unit. Nothing here can name another customer’s list.',
   })
+  // P0.1: every parameter names its type. An `@ApiQuery` without `schema`
+  // publishes `schema: {}`, which a client generator cannot type; a query
+  // string always carries strings.
   @ApiQuery({
     name: 'currency',
     required: false,
-    example: 'SYP',
+    schema: { type: 'string', example: 'SYP' },
     description: 'Only rows of this currency.',
   })
   @ApiQuery({
     name: 'search',
     required: false,
+    schema: { type: 'string' },
     description: 'Matches the SKU or the name.',
   })
   @ApiQuery({
@@ -643,7 +647,7 @@ export class MeController {
     enum: orderStatusSchema.options,
     description: 'Only orders in this status.',
   })
-  @ApiQuery({ name: 'search', required: false, description: 'Matches the order number or the customer note.' })
+  @ApiQuery({ name: 'search', required: false, schema: { type: 'string' }, description: 'Matches the order number or the customer note.' })
   @ApiQuery({
     name: 'limit',
     required: false,
@@ -830,9 +834,9 @@ export class MeController {
       'openingBalance + the window entries = closingBalance; format=CSV also ' +
       'returns the rendered document.',
   })
-  @ApiQuery({ name: 'currency', required: true, example: 'SYP' })
-  @ApiQuery({ name: 'from', required: false })
-  @ApiQuery({ name: 'to', required: false })
+  @ApiQuery({ name: 'currency', required: true, schema: { type: 'string', example: 'SYP' } })
+  @ApiQuery({ name: 'from', required: false, schema: { type: 'string', format: 'date' } })
+  @ApiQuery({ name: 'to', required: false, schema: { type: 'string', format: 'date' } })
   @ApiQuery({
     name: 'format',
     required: false,

@@ -314,6 +314,49 @@ export function pruneUnusedSchemas(document: DocumentLike): string[] {
 }
 
 /**
+ * The parameters whose schema does not name a type.
+ *
+ * An `@ApiQuery` without `schema` publishes `schema: {}`, and no client
+ * generator can type a parameter from an empty schema: swagger_parser skipped
+ * six of this contract's operations outright, which is exactly the instability
+ * P2.1's gate forbids. A query string always carries strings, so the route's
+ * own decorator must say so.
+ */
+export function untypedParameters(document: DocumentLike): string[] {
+  const untyped: string[] = [];
+  for (const [path, item] of Object.entries(document.paths)) {
+    for (const method of HTTP_METHODS) {
+      const operation = item[method] as { parameters?: unknown[] } | undefined;
+      if (operation === undefined) continue;
+      for (const parameter of operation.parameters ?? []) {
+        const node = parameter as {
+          $ref?: string;
+          name?: string;
+          in?: string;
+          schema?: Record<string, unknown>;
+        };
+        // A `$ref`ed parameter is checked where its component is declared.
+        if (node.$ref !== undefined) continue;
+        const label = `${method.toUpperCase()} ${path} ${node.name ?? '?'}`;
+        const schema = node.schema;
+        if (schema === undefined) {
+          untyped.push(`${label} (no schema)`);
+          continue;
+        }
+        const typed =
+          'type' in schema ||
+          '$ref' in schema ||
+          'allOf' in schema ||
+          'anyOf' in schema ||
+          'oneOf' in schema;
+        if (!typed) untyped.push(`${label} (schema has no type)`);
+      }
+    }
+  }
+  return untyped;
+}
+
+/**
  * The operations whose request body or success response is still inline.
  * This is the gate that makes the naming rule bite: a new route that
  * documents no model fails generation instead of shipping an anonymous DTO.
