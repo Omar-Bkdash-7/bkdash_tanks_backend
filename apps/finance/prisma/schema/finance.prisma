@@ -235,6 +235,10 @@ model ExchangeRate {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([currency, effectiveAt(sort: Desc)])
+  /// P0.3: the history route pages the WHOLE log by (effective_at, id),
+  /// newest first, with no currency in the filter. The index above cannot
+  /// serve that ordering, so an unfiltered page would read and sort the table.
+  @@index([effectiveAt(sort: Desc), id(sort: Desc)])
   @@map("exchange_rates")
 }
 
