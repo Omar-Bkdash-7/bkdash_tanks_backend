@@ -3,8 +3,8 @@ import {
   ApiBearerAuth,
   ApiOkResponse,
   ApiOperation,
-  ApiQuery,
   ApiResponse,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -67,6 +67,17 @@ export class SalesReportsController {
   @ApiQuery({ name: 'asOf', required: false, description: 'Business date (YYYY-MM-DD); defaults to today.' })
   @ApiQuery({ name: 'currency', required: false, description: 'Only this currency.' })
   @ApiQuery({ name: 'customerId', required: false, description: 'Only this customer.' })
+  /**
+   * The documented 422 stays in the contract because removing a published
+   * status is a breaking change the drift gate refuses, but neither reason can
+   * happen today: sales' aging filters and aggregates and never looks the
+   * customer up (an unknown one is an empty report, not a 404), while the
+   * response schema is the success shape only, so a refusal would have been a
+   * 502 rather than the 422 this line promises. Making the promise true is a
+   * product decision — refuse an unknown customer/currency, or drop the entry
+   * in a new contract version — and is recorded in
+   * `docs/tasks/verification/p0.6-read-models-verification.md` (2026-12-05).
+   */
   @ApiOkResponse({ schema: zodBodySchema(agingResponseSchema) })
   @ApiResponse({ status: 422, description: 'invalid_currency | customer_not_found' })
   async receivablesAging(
