@@ -1,0 +1,206 @@
+# staging - the nightly reset and its watchdog (P0.9).
+#
+# The reset drops and recreates the eight service databases, clears Redis and
+# the mailbox, replays the migrations and seeds, and runs the account/demo
+# seed. It refuses to run without STAGING_RESET_CONFIRM=bkdash-staging, which
+# only this CronJob sets. The bkdash-db/bkdash-infra Secrets are the stage's
+# own (created by its secret store; CI asserts the render carries no Secret).
+#
+# The CronJob's Job status is the durable last-success record. The script also
+# writes `staging:reset:last-success` / `last-failure` to Redis after the
+# FLUSHALL; the hourly watchdog reads them and fails when the last run failed,
+# was missed, or was killed before writing a marker. A failed watchdog Job is
+# visible in bkdash-staging; add STAGING_ALERT_WEBHOOK_URL to bkdash-infra to
+# push the same message (the stage has no Alertmanager).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: staging-maintenance
+  labels:
+    app.kubernetes.io/name: staging-maintenance
+    app.kubernetes.io/component: staging-reset
+    app.kubernetes.io/part-of: bkdash
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: staging-reset
+  labels:
+    app.kubernetes.io/name: staging-reset
+    app.kubernetes.io/component: staging-reset
+    app.kubernetes.io/part-of: bkdash
+spec:
+  schedule: "0 2 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: staging-maintenance
+        app.kubernetes.io/component: staging-reset
+        app.kubernetes.io/part-of: bkdash
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 2400
+      # Keep a week of finished Jobs; the CronJob's status.lastSuccessfulTime
+      # outlives the TTL even after this pruning.
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: staging-maintenance
+            app.kubernetes.io/component: staging-reset
+            app.kubernetes.io/part-of: bkdash
+        spec:
+          restartPolicy: Never
+          serviceAccountName: staging-maintenance
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reset
+              image: bkdash/migrate
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - scripts/reset-staging.mjs
+              env:
+                - name: NODE_ENV
+                  value: staging
+                - name: STAGING_RESET_CONFIRM
+                  value: bkdash-staging
+                - name: POSTGRES_HOST
+                  value: postgres
+                - name: POSTGRES_PORT
+                  value: "5432"
+                - name: POSTGRES_USER
+                  value: postgres
+                - name: REDIS_HOST
+                  value: redis
+                - name: REDIS_PORT
+                  value: "6379"
+                - name: STAGING_MAILBOX_URL
+                  value: http://mailpit:8025
+                - name: STAGING_BASE_URL
+                  value: http://gateway:3000
+                - name: STAGING_SEED_DOMAIN
+                  valueFrom:
+                    configMapKeyRef:
+                      name: bkdash-staging-values
+                      key: HOST
+                - name: STAGING_SEED_PHONE_BASE
+                  value: "+964770000"
+                - name: STAGING_SEED
+                  value: "1"
+                - name: STAGING_GO_LIVE
+                  value: "1"
+                - name: BASE_CURRENCY
+                  value: SYP
+                - name: SECONDARY_CURRENCY
+                  value: USD
+                - name: BOOTSTRAP_ADMIN_EMAIL
+                  valueFrom:
+                    secretKeyRef:
+                      name: bkdash-auth
+                      key: BOOTSTRAP_ADMIN_EMAIL
+                - name: BOOTSTRAP_ADMIN_PHONE
+                  valueFrom:
+                    secretKeyRef:
+                      name: bkdash-auth
+                      key: BOOTSTRAP_ADMIN_PHONE
+                - name: BOOTSTRAP_ADMIN_NAME
+                  valueFrom:
+                    secretKeyRef:
+                      name: bkdash-auth
+                      key: BOOTSTRAP_ADMIN_NAME
+              envFrom:
+                # POSTGRES_ROOT_PASSWORD and the eight NAME/USER/PASSWORD
+                # triples arrive from the same Secret the migration Jobs use.
+                - secretRef:
+                    name: bkdash-db
+                # REDIS_PASSWORD (and the broker keys, unused here).
+                - secretRef:
+                    name: bkdash-infra
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  memory: 768Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: staging-reset-watchdog
+  labels:
+    app.kubernetes.io/name: staging-reset-watchdog
+    app.kubernetes.io/component: staging-reset-watchdog
+    app.kubernetes.io/part-of: bkdash
+spec:
+  schedule: "30 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: staging-maintenance
+        app.kubernetes.io/component: staging-reset-watchdog
+        app.kubernetes.io/part-of: bkdash
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: staging-maintenance
+            app.kubernetes.io/component: staging-reset-watchdog
+            app.kubernetes.io/part-of: bkdash
+        spec:
+          restartPolicy: Never
+          serviceAccountName: staging-maintenance
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: watchdog
+              image: bkdash/migrate
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - scripts/check-staging-reset.mjs
+              env:
+                - name: REDIS_HOST
+                  value: redis
+                - name: REDIS_PORT
+                  value: "6379"
+                - name: STAGING_RESET_MAX_AGE_HOURS
+                  value: "25"
+                - name: STAGING_RESET_NAME
+                  value: staging-reset
+              envFrom:
+                # REDIS_PASSWORD, and STAGING_ALERT_WEBHOOK_URL when the
+                # stage's secret store adds it.
+                - secretRef:
+                    name: bkdash-infra
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]

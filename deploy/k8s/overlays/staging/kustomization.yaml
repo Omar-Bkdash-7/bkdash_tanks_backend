@@ -42,6 +42,10 @@ labels:
 resources:
   - ../../base
   - host.yaml
+  # P0.9: the nightly reset, its watchdog, and the two paths they need
+  # (Gateway HTTP for the account seed, Mailpit HTTP for the mailbox).
+  - maintenance.yaml
+  - network-policies.yaml
 
 patches:
   - path: patches/tls.yaml

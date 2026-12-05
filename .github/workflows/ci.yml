@@ -242,6 +242,17 @@ jobs:
           fi
           kubeconform -strict -ignore-missing-schemas -summary < /tmp/prod-like.yaml
 
+      # P0.9. The reset/seed/watchdog and the smoke are shell/Node scripts that
+      # the manifests job can parse offline; a syntax error must not wait for a
+      # staging run to surface.
+      - name: Syntax-check the staging scripts
+        run: |
+          node --check scripts/reset-staging.mjs
+          node --check scripts/seed-staging.mjs
+          node --check scripts/check-staging-reset.mjs
+          node --check scripts/lib/redis-client.mjs
+          bash -n scripts/smoke-staging.sh
+
       # P0.9. The staging overlay carries the hostname and the TLS issuer as
       # placeholders that `replacements` fill in. Two things must hold in the
       # RENDER, not in the source: no Secret came along (the stage's store
@@ -254,8 +265,8 @@ jobs:
             echo "staging must not carry Secrets; the stage's secret store supplies them" >&2
             exit 1
           fi
-          if grep -qE 'placeholder\.bkdash\.invalid|placeholder-issuer' /tmp/staging.yaml; then
-            echo "staging rendered an unreplaced placeholder: host.yaml or the replacements broke" >&2
+          if grep -qE 'placeholder\.bkdash\.invalid|placeholder-issuer|staging\.example\.invalid' /tmp/staging.yaml; then
+            echo "staging rendered an unreplaced placeholder or the default host: set host.yaml HOST/TLS_ISSUER" >&2
             exit 1
           fi
           # The host must have reached BOTH objects that use it: the
