@@ -154,15 +154,18 @@ export class ExchangeRatesController {
       'between two pages can neither duplicate nor skip a row. `from` after ' +
       '`to` or a cursor this route did not issue is `400 body_validation`.',
   })
-  @ApiQuery({ name: 'currency', required: false, description: 'Only this currency.' })
-  @ApiQuery({ name: 'from', required: false, description: 'Inclusive lower bound on `effectiveAt` (ISO 8601).' })
-  @ApiQuery({ name: 'to', required: false, description: 'Inclusive upper bound on `effectiveAt` (ISO 8601).' })
+  // P0.1: every parameter names its type. An `@ApiQuery` without `schema`
+  // publishes `schema: {}`, which a client generator cannot type — it skipped
+  // this operation entirely (P2.1). A query string always carries strings.
+  @ApiQuery({ name: 'currency', required: false, schema: { type: 'string' }, description: 'Only this currency.' })
+  @ApiQuery({ name: 'from', required: false, schema: { type: 'string', format: 'date-time' }, description: 'Inclusive lower bound on `effectiveAt` (ISO 8601).' })
+  @ApiQuery({ name: 'to', required: false, schema: { type: 'string', format: 'date-time' }, description: 'Inclusive upper bound on `effectiveAt` (ISO 8601).' })
   @ApiQuery({
     name: 'limit',
     required: false,
     schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
   })
-  @ApiQuery({ name: 'cursor', required: false, description: 'The `nextCursor` of the previous page.' })
+  @ApiQuery({ name: 'cursor', required: false, schema: { type: 'string' }, description: 'The `nextCursor` of the previous page.' })
   @ApiOkResponse({ schema: zodBodySchema(historyResponseSchema) })
   async history(
     @Query(new ZodValidationPipe(historyQuerySchema))

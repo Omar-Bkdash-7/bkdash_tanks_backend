@@ -4205,8 +4205,10 @@
             "name": "cursor",
             "required": false,
             "in": "query",
-            "description": "The `nextCursor` of the previous page.",
-            "schema": {}
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `nextCursor` of the previous page."
           },
           {
             "name": "limit",
@@ -4223,22 +4225,30 @@
             "name": "to",
             "required": false,
             "in": "query",
-            "description": "Inclusive upper bound on `effectiveAt` (ISO 8601).",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Inclusive upper bound on `effectiveAt` (ISO 8601)."
           },
           {
             "name": "from",
             "required": false,
             "in": "query",
-            "description": "Inclusive lower bound on `effectiveAt` (ISO 8601).",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Inclusive lower bound on `effectiveAt` (ISO 8601)."
           },
           {
             "name": "currency",
             "required": false,
             "in": "query",
-            "description": "Only this currency.",
-            "schema": {}
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only this currency."
           }
         ],
         "responses": {
@@ -6597,17 +6607,20 @@
             "name": "search",
             "required": false,
             "in": "query",
-            "description": "Matches the SKU or the name.",
-            "schema": {}
+            "schema": {
+              "type": "string"
+            },
+            "description": "Matches the SKU or the name."
           },
           {
             "name": "currency",
             "required": false,
             "in": "query",
-            "description": "Only rows of this currency.",
             "schema": {
+              "type": "string",
               "example": "SYP"
-            }
+            },
+            "description": "Only rows of this currency."
           }
         ],
         "responses": {
@@ -6733,8 +6746,10 @@
             "name": "search",
             "required": false,
             "in": "query",
-            "description": "Matches the order number or the customer note.",
-            "schema": {}
+            "schema": {
+              "type": "string"
+            },
+            "description": "Matches the order number or the customer note."
           },
           {
             "name": "status",
@@ -7216,19 +7231,26 @@
             "name": "to",
             "required": false,
             "in": "query",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
           },
           {
             "name": "from",
             "required": false,
             "in": "query",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
           },
           {
             "name": "currency",
             "required": true,
             "in": "query",
             "schema": {
+              "type": "string",
               "example": "SYP"
             }
           }
@@ -13132,22 +13154,30 @@
             "name": "customerId",
             "required": false,
             "in": "query",
-            "description": "Only this customer.",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Only this customer."
           },
           {
             "name": "currency",
             "required": false,
             "in": "query",
-            "description": "Only this currency.",
-            "schema": {}
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only this currency."
           },
           {
             "name": "asOf",
             "required": false,
             "in": "query",
-            "description": "Business date (YYYY-MM-DD); defaults to today.",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Business date (YYYY-MM-DD); defaults to today."
           }
         ],
         "responses": {
@@ -13359,19 +13389,23 @@
             "name": "to",
             "required": false,
             "in": "query",
-            "description": "returnDate on or before this business date (inclusive).",
             "schema": {
+              "type": "string",
+              "format": "date",
               "example": "2026-04-30"
-            }
+            },
+            "description": "returnDate on or before this business date (inclusive)."
           },
           {
             "name": "from",
             "required": false,
             "in": "query",
-            "description": "returnDate on or after this business date (inclusive).",
             "schema": {
+              "type": "string",
+              "format": "date",
               "example": "2026-04-01"
-            }
+            },
+            "description": "returnDate on or after this business date (inclusive)."
           },
           {
             "name": "inventoryStatus",
@@ -13407,6 +13441,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "type": "string",
               "format": "uuid"
             }
           },
@@ -13415,6 +13450,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "type": "string",
               "format": "uuid"
             }
           }
