@@ -7,6 +7,7 @@ import {
   operationNameFor,
   pruneUnusedSchemas,
   unresolvedRefs,
+  untypedParameters,
   type DocumentLike,
   type OperationModels,
 } from './openapi-components.js';
@@ -289,5 +290,43 @@ describe('gates', () => {
     };
     expect(unresolvedRefs(document)).toEqual([]);
     expect(inlineModelOperations(document)).toEqual([]);
+  });
+});
+
+describe('untypedParameters', () => {
+  it('names a parameter whose schema is empty', () => {
+    const document = {
+      paths: {
+        '/v1/reports/receivables-aging': {
+          get: {
+            operationId: 'ReportsController_aging',
+            parameters: [
+              { name: 'customerId', in: 'query', required: false, schema: {} },
+            ],
+          },
+        },
+      },
+    } as unknown as DocumentLike;
+    expect(untypedParameters(document)).toEqual([
+      'GET /v1/reports/receivables-aging customerId (schema has no type)',
+    ]);
+  });
+
+  it('accepts a typed leaf and a $ref', () => {
+    const document = {
+      paths: {
+        '/v1/exchange-rates/history': {
+          get: {
+            operationId: 'ExchangeRatesController_history',
+            parameters: [
+              { name: 'asOf', in: 'query', schema: { type: 'string', format: 'date' } },
+              { name: 'limit', in: 'query', schema: { type: 'integer' } },
+              { $ref: '#/components/parameters/IfNoneMatch' },
+            ],
+          },
+        },
+      },
+    } as unknown as DocumentLike;
+    expect(untypedParameters(document)).toEqual([]);
   });
 });

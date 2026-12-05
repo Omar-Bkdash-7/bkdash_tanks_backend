@@ -123,8 +123,10 @@ export class ReturnsController {
       'theirs. A PENDING row is one nobody answered yet — the monitor\'s job, ' +
       'not a person\'s.',
   })
-  @ApiQuery({ name: 'customerId', required: false, format: 'uuid' })
-  @ApiQuery({ name: 'invoiceId', required: false, format: 'uuid' })
+  // P0.1: every parameter names its type. A query string always carries
+  // strings, so the schema says so — a generated client cannot type `{}`.
+  @ApiQuery({ name: 'customerId', required: false, schema: { type: 'string', format: 'uuid' } })
+  @ApiQuery({ name: 'invoiceId', required: false, schema: { type: 'string', format: 'uuid' } })
   @ApiQuery({
     name: 'status',
     required: false,
@@ -142,13 +144,13 @@ export class ReturnsController {
   @ApiQuery({
     name: 'from',
     required: false,
-    example: '2026-04-01',
+    schema: { type: 'string', format: 'date', example: '2026-04-01' },
     description: 'returnDate on or after this business date (inclusive).',
   })
   @ApiQuery({
     name: 'to',
     required: false,
-    example: '2026-04-30',
+    schema: { type: 'string', format: 'date', example: '2026-04-30' },
     description: 'returnDate on or before this business date (inclusive).',
   })
   @ApiQuery({
