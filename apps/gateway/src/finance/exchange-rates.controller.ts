@@ -83,6 +83,40 @@ const historyResponseSchema = z
 
 const setResponseSchema = z.object({ rate: exchangeRateSnapshotSchema }).strict();
 
+/**
+ * The history query as it arrives over HTTP.
+ *
+ * `?limit=50` is a STRING on the query string, and the message schema is not
+ * the place to coerce it: the same schema validates the broker payload, where
+ * `limit` is already a number. Piping the message schema straight into
+ * `@Query` therefore refused every page that named a size as `400
+ * query_validation`, so the documented `limit` was unusable over HTTP.
+ * The object below is the HTTP twin (the accounts list has the same shape);
+ * its `superRefine` runs the message schema over the coerced value, so the
+ * `from`/`to` window rule and the foreign-cursor rule exist once, in
+ * `@bkdash/contracts`, and a new rule there applies here without a copy.
+ */
+const historyQuerySchema = z
+  .object({
+    currency: financeCurrencySchema.optional(),
+    from: z.iso.datetime().optional(),
+    to: z.iso.datetime().optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    cursor: z.string().min(1).optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    const verdict = financeExchangeRatesHistoryMessageSchema.safeParse(query);
+    if (verdict.success) return;
+    for (const issue of verdict.error.issues) {
+      context.addIssue({
+        code: 'custom',
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  });
+
 const RATE_EXAMPLE = {
   currency: 'USD',
   rate: '12500',
@@ -131,8 +165,8 @@ export class ExchangeRatesController {
   @ApiQuery({ name: 'cursor', required: false, description: 'The `nextCursor` of the previous page.' })
   @ApiOkResponse({ schema: zodBodySchema(historyResponseSchema) })
   async history(
-    @Query(new ZodValidationPipe(financeExchangeRatesHistoryMessageSchema))
-    query: z.infer<typeof financeExchangeRatesHistoryMessageSchema>,
+    @Query(new ZodValidationPipe(historyQuerySchema))
+    query: z.infer<typeof historyQuerySchema>,
   ): Promise<Omit<FinanceExchangeRatesHistoryResponse, 'ok'>> {
     const response = await this.rpc.call<FinanceExchangeRatesHistoryResponse>({
       queue: FINANCE_EXCHANGE_RATES_HISTORY_RPC,
