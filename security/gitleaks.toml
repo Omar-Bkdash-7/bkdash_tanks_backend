@@ -23,10 +23,11 @@
 useDefault = true
 
 [[allowlists]]
-description = "Synthetic e2e fixtures: the literal test pepper (e2e-otp-pepper-...) and the key pairs the tests generate in their own process. Nothing here is a deployed credential."
+description = "Synthetic e2e fixtures: the literal test pepper (e2e-otp-pepper-...), the ephemeral Redis password the idempotency test starts its own container with, and the key pairs the tests generate in their own process. Nothing here is a deployed credential."
 paths = [
   '''^apps/auth/test/(user-management|register-refresh-logout|otp-rpc-flow)\.e2e-spec\.ts$''',
   '''^apps/gateway/test/(identity|account-deletion)\.e2e-spec\.ts$''',
+  '''^apps/gateway/test/idempotency\.e2e-spec\.ts$''',
 ]
 
 [[allowlists]]
