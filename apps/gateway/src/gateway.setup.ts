@@ -10,6 +10,11 @@ import type {
 import helmet from 'helmet';
 import type { GatewayCorsConfig } from './auth/gateway-auth.config.js';
 import { namedSchemas } from './http/api-schema.js';
+import {
+  documentsIdempotencyHeader,
+  idempotencyHeader,
+  isIdempotencyGuarded,
+} from './http/idempotency-policy.js';
 
 /**
  * The contract version in `docs/openapi/openapi.json` (`info.version`). It is
@@ -143,6 +148,10 @@ function failure(description: string): ResponseObject {
  *   (only when secured), 404 (only when the path addresses one resource),
  *   409/422 (only for mutations), and 429/500/503 for all. A hand-written
  *   response for a status is never overwritten: the route's own wording wins.
+ * - every mutation documents `Idempotency-Key`, except the explicitly
+ *   reasoned exemptions of `idempotency-policy.ts` (auth/session and the
+ *   read-only stock-availability POST). A route that already declares the
+ *   header keeps its own `required` flag and wording.
  *
  * The set is deliberately the same everywhere instead of being tuned per
  * route: a client's error mapping should not depend on remembering which
@@ -162,12 +171,24 @@ export function applyContractConventions(document: OpenAPIObject): void {
 
   for (const [path, item] of Object.entries(document.paths)) {
     const addressesOne = /\{[^}]+\}/.test(path);
+    const pathParameters = item.parameters as ReadonlyArray<unknown> | undefined;
     for (const method of METHODS) {
       const operation: OperationObject | undefined = item[method];
       if (operation === undefined) continue;
 
       const responses = operation.responses;
       const secured = (operation.security ?? []).length > 0;
+      if (
+        method !== 'get' &&
+        isIdempotencyGuarded(operation.operationId ?? '') &&
+        !documentsIdempotencyHeader(operation.parameters) &&
+        !documentsIdempotencyHeader(pathParameters)
+      ) {
+        operation.parameters = [
+          ...(operation.parameters ?? []),
+          idempotencyHeader(false),
+        ];
+      }
       const add = (status: string, description: string): void => {
         if (responses[status] === undefined) {
           responses[status] = failure(description);

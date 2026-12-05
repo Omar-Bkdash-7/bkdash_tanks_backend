@@ -264,6 +264,55 @@ export function unresolvedRefs(document: DocumentLike): string[] {
   return [...missing].sort();
 }
 
+const SCHEMA_REF_PREFIX = '#/components/schemas/';
+
+/**
+ * Drops every component schema the document no longer references.
+ *
+ * The Swagger builder emits components for every controller, including routes
+ * that are later filtered out of the public `/v1` contract (the `/health`
+ * probes). Left behind, those components are Redocly `no-unused-components`
+ * warnings and a generated client emits classes it can never call, so the
+ * generator prunes everything unreachable from the published paths. The walk is
+ * transitive: a referenced schema that references another keeps it too.
+ *
+ * Returns the removed names, sorted, so the generator can report them.
+ */
+export function pruneUnusedSchemas(document: DocumentLike): string[] {
+  const schemas = document.components?.schemas;
+  if (schemas === undefined) return [];
+
+  const roots: string[] = [];
+  for (const [key, value] of Object.entries(document as unknown as Record<string, unknown>)) {
+    if (key === 'components') continue;
+    collectRefs(value, roots);
+  }
+  const components = document.components as Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(components ?? {})) {
+    if (key === 'schemas') continue;
+    collectRefs(value, roots);
+  }
+
+  const reachable = new Set<string>();
+  const queue = roots
+    .filter((ref) => ref.startsWith(SCHEMA_REF_PREFIX))
+    .map((ref) => ref.slice(SCHEMA_REF_PREFIX.length));
+  while (queue.length > 0) {
+    const name = queue.pop() as string;
+    if (reachable.has(name) || schemas[name] === undefined) continue;
+    reachable.add(name);
+    for (const ref of collectRefs(schemas[name])) {
+      if (ref.startsWith(SCHEMA_REF_PREFIX)) {
+        queue.push(ref.slice(SCHEMA_REF_PREFIX.length));
+      }
+    }
+  }
+
+  const removed = Object.keys(schemas).filter((name) => !reachable.has(name));
+  for (const name of removed) delete schemas[name];
+  return removed.sort();
+}
+
 /**
  * The operations whose request body or success response is still inline.
  * This is the gate that makes the naming rule bite: a new route that

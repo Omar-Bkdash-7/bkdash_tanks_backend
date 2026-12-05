@@ -74,3 +74,106 @@ describe('applyContractConventions servers', () => {
     expect(servers[0]?.url).toBe('http://localhost:3000');
   });
 });
+
+/**
+ * The `Idempotency-Key` convention is generated from the same policy the
+ * runtime guard reads: every mutation gets the header, the reasoned exemptions
+ * stay bare, and a route that already declares the header keeps its own
+ * `required` flag and wording.
+ */
+describe('applyContractConventions Idempotency-Key', () => {
+  function mutationDocument(options: {
+    operationId: string;
+    method?: string;
+    operationParameters?: unknown[];
+    pathParameters?: unknown[];
+  }): OpenAPIObject {
+    const operation = {
+      operationId: options.operationId,
+      responses: { '200': { description: 'ok' } },
+      ...(options.operationParameters === undefined
+        ? {}
+        : { parameters: options.operationParameters }),
+    };
+    return {
+      openapi: '3.0.0',
+      info: { title: 'test', version: '1.0.0' },
+      paths: {
+        '/v1/probe': {
+          [options.method ?? 'post']: operation,
+          ...(options.pathParameters === undefined
+            ? {}
+            : { parameters: options.pathParameters }),
+        },
+      },
+    } as unknown as OpenAPIObject;
+  }
+
+  function parametersOf(doc: OpenAPIObject): Array<Record<string, unknown>> {
+    return (doc.paths['/v1/probe']?.post?.parameters ??
+      []) as unknown as Array<Record<string, unknown>>;
+  }
+
+  it('adds the optional header to a mutation that does not declare one', () => {
+    const doc = mutationDocument({ operationId: 'ItemsController_create' });
+    applyContractConventions(doc);
+    expect(parametersOf(doc)).toMatchObject([
+      {
+        name: 'Idempotency-Key',
+        in: 'header',
+        required: false,
+        schema: { type: 'string', minLength: 8, maxLength: 100 },
+      },
+    ]);
+  });
+
+  it('keeps a hand-written header and its required flag', () => {
+    const doc = mutationDocument({
+      operationId: 'InvoicesController_confirm',
+      operationParameters: [
+        { name: 'Idempotency-Key', in: 'header', required: true },
+      ],
+    });
+    applyContractConventions(doc);
+    expect(parametersOf(doc)).toHaveLength(1);
+    expect(parametersOf(doc)[0]).toMatchObject({ required: true });
+  });
+
+  it('sees a path-level header and does not add a second one', () => {
+    const doc = mutationDocument({
+      operationId: 'ItemsController_create',
+      pathParameters: [{ name: 'Idempotency-Key', in: 'header' }],
+    });
+    applyContractConventions(doc);
+    expect(parametersOf(doc)).toHaveLength(0);
+  });
+
+  it('does not add the header to a reasoned exemption', () => {
+    const doc = mutationDocument({ operationId: 'AuthController_refresh' });
+    applyContractConventions(doc);
+    expect(parametersOf(doc)).toHaveLength(0);
+  });
+
+  it('does not add the header to a read', () => {
+    const doc = mutationDocument({
+      operationId: 'ItemsController_list',
+      method: 'get',
+    });
+    applyContractConventions(doc);
+    expect(doc.paths['/v1/probe']?.get?.parameters ?? []).toHaveLength(0);
+  });
+
+  it('covers every mutating verb, not only POST', () => {
+    for (const method of ['post', 'put', 'patch', 'delete']) {
+      const doc = mutationDocument({
+        operationId: 'ItemsController_update',
+        method,
+      });
+      applyContractConventions(doc);
+      const item = doc.paths['/v1/probe'] as unknown as
+        | Record<string, { parameters?: unknown[] }>
+        | undefined;
+      expect(item?.[method]?.parameters ?? []).toHaveLength(1);
+    }
+  });
+});

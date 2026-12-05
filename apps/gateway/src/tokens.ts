@@ -69,6 +69,12 @@ export const RATE_DEVIATION_WARN_PERCENT = Symbol(
  */
 export const REPORT_CACHE = Symbol('bkdash.gateway.report-cache');
 
+/**
+ * The gateway's `Idempotency-Key` replay store (P0.1): shared Redis in a host
+ * that has it, an in-process map in the tests.
+ */
+export const IDEMPOTENCY_STORE = Symbol('bkdash.gateway.idempotency-store');
+
 /** An optional `DomainRpcTransport` override (tests own the channel). */
 export const DOMAIN_RPC_TRANSPORT = Symbol(
   'bkdash.gateway.domain-rpc-transport',

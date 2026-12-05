@@ -416,28 +416,51 @@ rate it cares about is embedded in the priced documents it already reads.
 
 ## Idempotency-Key
 
+Every mutating operation (`POST`, `PUT`, `PATCH`, `DELETE`) documents the
+`Idempotency-Key` header. On the five operations below it is **required**;
+on every other mutation it is optional, because adding a REQUIRED header to an
+operation that is already published would be a breaking change to `/v1`
+(ADR-084). The app should send one on every write.
+
 | operation | header |
 |---|---|
-| `POST /v1/me/orders/{orderId}/cancel` | required |
 | `POST /v1/invoices/{invoiceId}/confirm`, `/cancel` | required |
-| `POST /v1/payments`, `/v1/payments/cash-sales`, `/v1/returns` | required |
-| `POST /v1/me/orders` (place an order) | optional — the app should always send one |
-| `POST /v1/orders` and its `/confirm`, `/cancel`, `/reject` | optional — send one |
+| `POST /v1/me/orders/{orderId}/cancel` | required |
+| `POST /v1/payments/cash-sale` | required |
+| `POST /v1/returns` | required |
+| every other mutation | optional — send one anyway |
+
+Six mutating routes deliberately do not document the header. Each reason is
+in `apps/gateway/src/http/idempotency-policy.ts`, and the generator fails if a
+mutation is neither covered nor exempt:
+
+| operation | why no replay |
+|---|---|
+| `POST /v1/auth/otp/request`, `/verify`, `/refresh`, `/register`, `/logout` | the answer carries a single-use credential or sends a new code; replaying it from a shared cache is a credential leak or hides a second send |
+| `POST /v1/stock/availability` | POST is the query verb here; it reads stock and writes nothing |
 
 - 8 to 100 characters, unique per user intent. A UUID or
   `<action>-<documentId>-<attempt>` both work; do not reuse a key for a
   different body.
-- same key + same body → the first answer is replayed (`200`/`201`, no second
-  document, no second event);
+- same key + same body → the first answer is replayed (the stored status,
+  `200`/`201`, and body; no second document, no second event);
 - same key + different body → `409 key_conflict`;
 - same key while the first request is still running → `409
   request_in_progress`; retry the SAME key after a short pause;
 - a refused request (a `4xx` business refusal) releases the key, so the same
   key may be retried after the client fixes the data;
-- why `POST /v1/me/orders` is optional rather than required: adding a REQUIRED
-  header to an operation that is already published is a breaking change to
-  `/v1`. The service honours the key when it is present, and the app should
-  send one on every submit — that is what makes a retried submit safe.
+- a replayed answer is not a new event: `occurredAt`, document ids and money
+  totals are the first attempt's;
+- the key is scoped to the caller and the concrete path, so the same key is
+  free for another user or another document;
+- if the replay store is unavailable the write is refused with `503
+  service_unavailable` rather than executed without its guarantee.
+
+The sales/finance money documents also keep the service-side claim in
+`idempotency_keys` (ADR-045/048/049), which commits the replay record and the
+document in one transaction. The gateway guard runs in front of it and returns
+the same `key_conflict` / `request_in_progress` rules, so a client sees one
+behaviour on every mutation. ADR-088 records the two-layer decision.
 
 ## Error envelope
 

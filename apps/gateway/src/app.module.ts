@@ -70,6 +70,12 @@ import { ExchangeRateCache } from './finance/exchange-rates.js';
 import { ExchangeRatesController } from './finance/exchange-rates.controller.js';
 import { ExchangeRateRunner } from './finance/exchange-rate.runner.js';
 import { RateDeviationInterceptor } from './finance/rate-deviation.interceptor.js';
+import { IdempotencyReplayInterceptor } from './http/idempotency-replay.interceptor.js';
+import {
+  MemoryIdempotencyStore,
+  type IdempotencyReplayStore,
+} from './http/idempotency-store.js';
+import { RedisIdempotencyStore } from './http/redis-idempotency.store.js';
 import { ReportsController } from './finance/reports.controller.js';
 import { AccountsController } from './finance/accounts.controller.js';
 import { ExpensesController } from './finance/expenses.controller.js';
@@ -89,6 +95,7 @@ import {
   EXCHANGE_RATES,
   GATEWAY_ACCESS_TOKEN_TTL,
   GATEWAY_RABBIT_URL,
+  IDEMPOTENCY_STORE,
   OTP_RESEND_INTERVAL,
   RATE_DEVIATION_WARN_PERCENT,
   REPORT_CACHE,
@@ -176,6 +183,16 @@ export class AppModule implements NestModule {
         ? new RedisReportCache({ url: redisUrl }, options.logger)
         : new MemoryReportCache();
 
+    // The `Idempotency-Key` replay cache (P0.1): the SAME shared Redis the
+    // throttler and revocations use. A test (or a bare local boot with the
+    // explicit overrides) gets the in-process map; production never does,
+    // because a per-replica cache would let a retry that lands on another
+    // replica execute the mutation twice.
+    const idempotencyStore: IdempotencyReplayStore =
+      options.throttlerStorage === undefined && redisUrl
+        ? new RedisIdempotencyStore({ url: redisUrl })
+        : new MemoryIdempotencyStore();
+
     const providers: Provider[] = [
       { provide: JwtVerifier, useValue: new JwtVerifier(options.auth) },
       // Registered for the shutdown hook (the Redis connections close).
@@ -206,6 +223,7 @@ export class AppModule implements NestModule {
       { provide: DOMAIN_RPC, useExisting: DomainRpcClient },
       { provide: EXCHANGE_RATES, useValue: exchangeRates },
       { provide: REPORT_CACHE, useValue: reportCache },
+      { provide: IDEMPOTENCY_STORE, useValue: idempotencyStore },
       // M5.9.2: the live dashboard, composed from the services that own it.
       DashboardService,
       {
@@ -213,7 +231,11 @@ export class AppModule implements NestModule {
         useValue: options.runtime.rateDeviationWarnPercent,
       },
       ExchangeRateRunner,
+      IdempotencyReplayInterceptor,
+      // RateDeviation runs OUTSIDE the replay guard, so a replayed answer
+      // still carries the current request's deviation warning header.
       { provide: APP_INTERCEPTOR, useClass: RateDeviationInterceptor },
+      { provide: APP_INTERCEPTOR, useExisting: IdempotencyReplayInterceptor },
       ...(options.domainTransport === undefined
         ? []
         : [
