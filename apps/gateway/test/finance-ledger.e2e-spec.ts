@@ -14,6 +14,9 @@ import {
 import {
   FINANCE_ACCOUNTS_LIST_RPC,
   FINANCE_CATEGORIES_LIST_RPC,
+  FINANCE_EXCHANGE_RATES_CURRENT_RPC,
+  FINANCE_EXCHANGE_RATES_HISTORY_RPC,
+  FINANCE_EXCHANGE_RATES_SET_RPC,
   FINANCE_EXPENSES_CREATE_RPC,
   FINANCE_EXPENSES_LIST_RPC,
   FINANCE_TRANSFERS_CREATE_RPC,
@@ -147,12 +150,31 @@ const transfer = {
   createdAt: '2026-11-22T08:10:00.000Z',
 };
 
+const currentRate = {
+  currency: 'USD',
+  rate: '12500',
+  effectiveAt: '2026-11-28T09:00:00.000Z',
+};
+
+const historyRate = {
+  id: '0190f0aa-0000-7000-8000-0000000000e1',
+  ...currentRate,
+};
+
+const queuedRate = {
+  id: '0190f0aa-0000-7000-8000-0000000000e2',
+  currency: 'USD',
+  rate: '13000',
+  effectiveAt: '2027-01-01T00:00:00.000Z',
+};
+
 describe('gateway finance ledger routes (e2e)', () => {
   let gateway: INestApplication<App>;
   let signingKey: ReturnType<typeof createPrivateKey>;
   let readerToken: string;
   let writerToken: string;
   let reportsToken: string;
+  let ratesToken: string;
   const transport = new FakeTransport();
   const rateCache = new ExchangeRateCache();
 
@@ -207,6 +229,7 @@ describe('gateway finance ledger routes (e2e)', () => {
     readerToken = await mint(['finance:read']);
     writerToken = await mint(['finance:read', 'finance:write']);
     reportsToken = await mint(['reports:read']);
+    ratesToken = await mint(['rates:write']);
   }, 30_000);
 
   afterAll(async () => {
@@ -434,5 +457,124 @@ describe('gateway finance ledger routes (e2e)', () => {
       .set('Authorization', `Bearer ${readerToken}`)
       .expect(200);
     expect(read.body.transfer.transferId).toBe(TRANSFER_ID);
+  });
+
+  // P0.3: the rate log is the finance read the app had no way to ask for.
+  it('refuses the rate reads to a token without finance:read', async () => {
+    await http().get('/v1/exchange-rates/history').expect(401);
+    await http().get('/v1/exchange-rates/current').expect(401);
+    await http()
+      .get('/v1/exchange-rates/history')
+      .set('Authorization', `Bearer ${reportsToken}`)
+      .expect(403);
+    await http()
+      .get('/v1/exchange-rates/current')
+      .set('Authorization', `Bearer ${reportsToken}`)
+      .expect(403);
+  });
+
+  it('answers the rate log with every filter it was given, future rows included', async () => {
+    transport.reply(FINANCE_EXCHANGE_RATES_HISTORY_RPC, () => ({
+      ok: true,
+      baseCurrency: 'SYP',
+      rates: [historyRate, queuedRate],
+      nextCursor: 'next-page',
+    }));
+
+    const response = await http()
+      .get(
+        '/v1/exchange-rates/history?currency=USD' +
+          '&from=2026-11-20T00:00:00.000Z&to=2027-06-30T00:00:00.000Z&limit=2',
+      )
+      .set('Authorization', `Bearer ${readerToken}`)
+      .expect(200);
+
+    expect(response.body.ok).toBeUndefined();
+    expect(response.body.baseCurrency).toBe('SYP');
+    expect(response.body.nextCursor).toBe('next-page');
+    // The queued 2027 rate travels with the log: `current` is the route that
+    // filters to now, so hiding it here would hide what finance just entered.
+    expect(response.body.rates).toEqual([historyRate, queuedRate]);
+    expect(transport.calls.at(-1)?.payload).toMatchObject({
+      currency: 'USD',
+      from: '2026-11-20T00:00:00.000Z',
+      to: '2027-06-30T00:00:00.000Z',
+      limit: 2,
+    });
+  });
+
+  it('refuses a page size out of range, an inverted window and a foreign cursor', async () => {
+    const refusals = [
+      'limit=0',
+      'limit=201',
+      'from=2026-11-20T09:00:00.000Z&to=2026-11-20T08:00:00.000Z',
+      'cursor=not-a-cursor-this-route-issued',
+    ];
+
+    for (const query of refusals) {
+      const response = await http()
+        .get(`/v1/exchange-rates/history?${query}`)
+        .set('Authorization', `Bearer ${readerToken}`)
+        .expect(400);
+      expect(response.body.code).toBe('query_validation');
+    }
+  });
+
+  it('answers the current rate on the collection path and its /current alias', async () => {
+    transport.reply(FINANCE_EXCHANGE_RATES_CURRENT_RPC, () => ({
+      ok: true,
+      baseCurrency: 'SYP',
+      rates: [currentRate],
+    }));
+
+    const collection = await http()
+      .get('/v1/exchange-rates')
+      .set('Authorization', `Bearer ${readerToken}`)
+      .expect(200);
+    const alias = await http()
+      .get('/v1/exchange-rates/current')
+      .set('Authorization', `Bearer ${readerToken}`)
+      .expect(200);
+
+    expect(alias.body).toEqual(collection.body);
+    expect(collection.body.rates).toEqual([currentRate]);
+  });
+
+  it('records a rate with rates:write, primes the cache and refuses the base currency', async () => {
+    transport.reply(FINANCE_EXCHANGE_RATES_SET_RPC, () => ({
+      ok: true,
+      rate: currentRate,
+    }));
+
+    const created = await http()
+      .post('/v1/exchange-rates')
+      .set('Authorization', `Bearer ${ratesToken}`)
+      .send({ currency: 'USD', rate: '12500' })
+      .expect(201);
+
+    expect(created.body.rate).toEqual(currentRate);
+    expect(transport.calls.at(-1)?.payload).toMatchObject({
+      currency: 'USD',
+      rate: '12500',
+      actor: { userId: SUB },
+    });
+    // The deviation warning is honest immediately, not after the consumer.
+    expect(rateCache.official('USD')).toBe(12500);
+
+    await http()
+      .post('/v1/exchange-rates')
+      .set('Authorization', `Bearer ${readerToken}`)
+      .send({ currency: 'USD', rate: '12500' })
+      .expect(403);
+
+    transport.reply(FINANCE_EXCHANGE_RATES_SET_RPC, () => ({
+      ok: false,
+      reason: 'base_currency',
+    }));
+    await http()
+      .post('/v1/exchange-rates')
+      .set('Authorization', `Bearer ${ratesToken}`)
+      .send({ currency: 'SYP', rate: '1' })
+      .expect(422);
   });
 });
