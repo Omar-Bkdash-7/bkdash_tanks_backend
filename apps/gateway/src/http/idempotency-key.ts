@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { IDEMPOTENCY_KEY_MAX } from '@bkdash/idempotency';
 
 /**
  * The `Idempotency-Key` header rules, in ONE place (16-libs.md "HTTP
@@ -16,16 +17,21 @@ import { BadRequestException } from '@nestjs/common';
  *   guarantee. The app should always send one.
  */
 
-const MIN_LENGTH = 8;
-const MAX_LENGTH = 100;
+/** The wire name of the header, shared by the controllers and OpenAPI. */
+export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
+
+/** The minimum accepted key length (16-libs.md: 8–100 characters). */
+export const IDEMPOTENCY_KEY_MIN = 8;
+
+export { IDEMPOTENCY_KEY_MAX };
 
 export function optionalKey(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const key = value.trim();
-  if (key.length < MIN_LENGTH || key.length > MAX_LENGTH) {
+  if (key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) {
     throw new BadRequestException({
       code: 'header_validation',
-      message: `an Idempotency-Key header must be ${String(MIN_LENGTH)} to ${String(MAX_LENGTH)} characters`,
+      message: `an Idempotency-Key header must be ${String(IDEMPOTENCY_KEY_MIN)} to ${String(IDEMPOTENCY_KEY_MAX)} characters`,
     });
   }
   return key;

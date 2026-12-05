@@ -37,9 +37,10 @@ Rules for the libraries under `libs/`. They apply to every service.
 
 ### HTTP idempotency
 
-- The interceptor reads `Idempotency-Key`; scope = userId + route path; the request hash is SHA-256 of canonical JSON (method, path, body with stable key order).
-- It inserts the IN_PROGRESS row first and maps a unique violation to the existing record. Expired keys (`expiresAt`) count as absent. Same key and different hash returns 422; IN_PROGRESS returns 409; COMPLETED with a matching hash replays the stored status code and body.
-- A non-2xx result deletes the key so the client can retry. Keys expire after 24 hours; a CronJob removes expired rows.
+There are two layers, and both use the same canonical request hash: SHA-256 of canonical JSON (method, path, body with stable key order), and the same scope rule, userId + route path.
+
+- **Gateway replay guard (every mutation).** A global interceptor reads `Idempotency-Key` after the auth guards and before the handler. The store is the shared Redis: one HASH per (scope, key), 24-hour TTL, atomic insert-first claim via Lua. Same key + same hash replays the stored status code and body; same key + different hash is `409 key_conflict`; a live `IN_PROGRESS` claim is `409 request_in_progress`; a non-2xx answer or a thrown handler deletes the claim so the client can retry. A request without the header passes through, because adding a REQUIRED header to an already-published `/v1` operation is a breaking change (ADR-084); the app sends one on every write. Auth/session routes and the read-only stock-availability POST are exempt, each with a reason in `apps/gateway/src/http/idempotency-policy.ts`; the OpenAPI inventory test proves every other mutation documents the header. An unavailable store is `503 service_unavailable`; if the write succeeds but its answer cannot be stored, the success is returned and a retry is refused — never a second write. `RateDeviationInterceptor` stays outside, so a replay still carries the current deviation header. Design: ADR-088.
+- **Service claim (money documents).** In the owning service's transaction, `libs/idempotency` inserts the `idempotency_keys` row first and maps a unique violation to the existing record. Expired keys (`expiresAt`) count as absent. A live `IN_PROGRESS` row is `409 request_in_progress`; a completed row with a matching hash replays the stored status code and body; a different hash is `409 key_conflict`. A non-2xx result deletes the key. Keys expire after 24 hours; a CronJob removes expired rows. This remains the stronger guarantee where money moves, because the record and the effect commit together; the gateway guard runs in front of it without changing the observable rules.
 
 ### money
 

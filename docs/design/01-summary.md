@@ -16,7 +16,7 @@
 - **D3.** Decimal always, never Float: amounts (18,2); unit prices, unit costs and fx rates (18,6); quantities (18,3); stock valuation (18,4).
 - **D4.** Stock and money are append-only ledgers. A movement is never edited or deleted; a correction is a reversing entry. Balances are derived from the ledger.
 - **D5.** Documents follow a state machine. A confirmed document is never edited, only cancelled by a reversing action. Lines keep a snapshot of item name, SKU, unit and price.
-- **D6.** Events use one versioned envelope, a transactional outbox, idempotent consumers and a DLQ. Financial HTTP operations use an `Idempotency-Key`.
+- **D6.** Events use one versioned envelope, a transactional outbox, idempotent consumers and a DLQ. Every HTTP mutation carries an `Idempotency-Key` (ADR-088); financial documents also keep a transaction-level claim.
 - **D7.** Single tenant (one factory). No `tenantId`.
 - **D8.** Timestamps are `timestamptz` in UTC. A DATE "business date" drives daily reports in the factory time zone.
 

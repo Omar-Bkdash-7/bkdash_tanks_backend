@@ -5,6 +5,7 @@ import {
   hoistInlineModels,
   inlineModelOperations,
   operationNameFor,
+  pruneUnusedSchemas,
   unresolvedRefs,
   type DocumentLike,
   type OperationModels,
@@ -182,6 +183,75 @@ describe('hoistInlineModels', () => {
     });
     const registry = hoistInlineModels(document, new Map());
     expect(registry.names).toEqual(['StockBalancesResponse']);
+  });
+});
+
+describe('pruneUnusedSchemas', () => {
+  it('drops a component the published paths cannot reach', () => {
+    const document: DocumentLike = {
+      paths: {
+        '/v1/orders': {
+          get: {
+            operationId: 'list',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/OrdersResponse' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          OrdersResponse: {
+            type: 'object',
+            properties: { line: { $ref: '#/components/schemas/OrderLine' } },
+          },
+          OrderLine: { type: 'object' },
+          HealthController_ready_response: { type: 'object' },
+        },
+      },
+    };
+
+    expect(pruneUnusedSchemas(document)).toEqual(['HealthController_ready_response']);
+    expect(Object.keys(document.components?.schemas ?? {}).sort()).toEqual([
+      'OrderLine',
+      'OrdersResponse',
+    ]);
+  });
+
+  it('prunes a chain that no root references, and keeps one that is reachable', () => {
+    const chain = {
+      Wrapper: { $ref: '#/components/schemas/Leaf' },
+      Leaf: { type: 'string' },
+    };
+    expect(
+      pruneUnusedSchemas({ paths: {}, components: { schemas: { ...chain } } }),
+    ).toEqual(['Leaf', 'Wrapper']);
+
+    const reachable = {
+      paths: {
+        '/v1/wrapped': {
+          get: {
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/Wrapper' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: { schemas: { ...chain } },
+    } as DocumentLike;
+    expect(pruneUnusedSchemas(reachable)).toEqual([]);
   });
 });
 
