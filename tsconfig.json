@@ -26,7 +26,8 @@
       "@bkdash/messaging": ["./libs/messaging/src/index.ts"],
       "@bkdash/outbox": ["./libs/outbox/src/index.ts"],
       "@bkdash/money": ["./libs/money/src/index.ts"],
-      "@bkdash/idempotency": ["./libs/idempotency/src/index.ts"]
+      "@bkdash/idempotency": ["./libs/idempotency/src/index.ts"],
+      "@bkdash/firebase": ["./libs/firebase/src/index.ts"]
     }
   }
 }

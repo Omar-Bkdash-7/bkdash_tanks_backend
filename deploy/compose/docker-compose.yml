@@ -273,6 +273,10 @@ services:
       NOTIFICATION_SMTP_PORT: 1025
       NOTIFICATION_SMTP_FROM: ${NOTIFICATION_SMTP_FROM:-no-reply@bkdash.local}
       NOTIFICATION_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      # P0.7, optional: the base64 service-account JSON turns Firebase Admin
+      # on. Empty (the default) means the notification service boots without
+      # push; see deploy/compose/.env.example.
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
     depends_on:
       apps-migrate:
         condition: service_completed_successfully

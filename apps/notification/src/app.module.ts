@@ -19,6 +19,7 @@ import {
   MetricsModule,
   type AppConfig,
 } from '@bkdash/common';
+import { FirebaseModule, type FirebaseConfig } from '@bkdash/firebase';
 import {
   MessagingSupervisor,
   RpcClient,
@@ -232,6 +233,8 @@ export class AppModule implements NestModule {
     prismaUrl?: string;
     /** When set, the app consumes the ephemeral `notification.otp.send`. */
     rabbitUrl?: string;
+    /** Validated Firebase Admin configuration; absent keeps FCM off. */
+    firebase?: FirebaseConfig;
   }): DynamicModule {
     const databaseUrl =
       options.prismaUrl ?? options.notification?.databaseUrl;
@@ -283,6 +286,13 @@ export class AppModule implements NestModule {
         OtpCommandRunner,
         SalesEventsRunner,
       );
+    }
+    if (options.firebase) {
+      // P0.7: the Admin app exists only when a credential was configured. The
+      // module is imported conditionally, so an unconfigured deployment has
+      // no provider and no credential requirement (the notification stack's
+      // opt-in pattern).
+      imports.push(FirebaseModule.forRoot(options.firebase));
     }
 
     return {

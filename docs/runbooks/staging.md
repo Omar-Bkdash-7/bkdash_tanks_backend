@@ -43,7 +43,8 @@ changes the manifests.
 
 Three Secrets must exist in namespace **`bkdash-staging`** before the first
 deploy. They are created by your secret store, never by this repository, and CI
-asserts the rendered staging output contains **no** `Secret`.
+asserts the rendered staging output contains **no** `Secret`. A fourth,
+`bkdash-firebase`, is optional and only enables push notifications.
 
 **`bkdash-db`** — PostgreSQL bootstrap and per-service credentials:
 
@@ -77,6 +78,20 @@ Generate the key pair, never reuse the development one:
 
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | base64 -w0   # private
     openssl pkey -pubout -in private.pem | base64 -w0                          # public
+
+**`bkdash-firebase`** — optional, only when push notifications are enabled:
+
+| key | purpose |
+| --- | --- |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | the Firebase Admin service-account JSON (raw or base64); its `project_id` selects the project |
+
+The notification Deployment reads the key with `secretKeyRef.optional: true`,
+so a stage without this Secret boots with push off. Create it from the file
+downloaded in the Firebase console (Project settings → Service accounts) and
+never commit that file:
+
+    kubectl -n bkdash-staging create secret generic bkdash-firebase \
+      --from-file=FIREBASE_SERVICE_ACCOUNT_JSON=firebase-adminsdk.json
 
 ### The login mailbox
 
