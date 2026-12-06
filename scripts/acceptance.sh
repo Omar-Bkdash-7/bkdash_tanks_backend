@@ -403,7 +403,35 @@ assert_num 'invoice line unit price' "$(printf '%s' "$invoice" | jq -r '.invoice
 
 if [ -n "$invoice_id" ]; then
   request POST "/invoices/$invoice_id/confirm" '{"overrideCredit":false}' -H "Idempotency-Key: acc-inv-$RUN_ID" >/dev/null || true
-  expect_status 200 'invoice confirmed' || true
+  if expect_status 200 'invoice confirmed'; then
+    # Confirmation is a saga: the endpoint answers with the invoice in
+    # CONFIRMING, inventory applies the movements, and its reply moves the
+    # invoice to CONFIRMED. Payments, the return and the reports all depend on
+    # that state, so settle it first — the same wait the M4 walk performs.
+    invoice_status=''
+    deadline=$((SECONDS + 120))
+    while :; do
+      confirmed="$(request GET "/invoices/$invoice_id")" || true
+      if [ "$(last_status)" != '200' ]; then
+        fail "invoice read while confirming: status $(last_status)"
+        break
+      fi
+      invoice_status="$(jfield "$confirmed" '.invoice.status')"
+      if [ "$invoice_status" = 'CONFIRMED' ]; then
+        break
+      fi
+      if [ "$invoice_status" = 'REJECTED' ]; then
+        log "invoice rejected: $(jfield "$confirmed" '.invoice.stockError')"
+        break
+      fi
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        log "invoice still '$invoice_status' after 120s"
+        break
+      fi
+      sleep 2
+    done
+    assert_eq 'invoice status' "$invoice_status" 'CONFIRMED'
+  fi
 fi
 
 # ---- 4) two payments -------------------------------------------------------
@@ -504,7 +532,7 @@ if expect_status 200 'profit and loss report'; then
   # anything.
   delta() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.2f", a - b }'; }
   deadline=$((SECONDS + 30))
-  while [ "$(delta "$(jfield "$pl" '.revenue')" "$revenue_before")" = '0.00' ] && [ "$SECONDS" -lt "$deadline" ]; do
+  while { [ "$(delta "$(jfield "$pl" '.revenue')" "$revenue_before")" = '0.00' ] || [ "$(delta "$(jfield "$pl" '.returns')" "$returns_before")" = '0.00' ]; } && [ "$SECONDS" -lt "$deadline" ]; do
     sleep 2
     pl="$(request GET "/reports/profit-loss?from=$TODAY&to=$TODAY")" || break
   done
