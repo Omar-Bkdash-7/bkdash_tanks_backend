@@ -97,6 +97,19 @@ spec:
               value: "1025"
             - name: NOTIFICATION_SMTP_FROM
               value: "no-reply@bkdash.local"
+
+            # --- Firebase Admin / FCM (P0.7, OPTIONAL) ---
+            # Create the `bkdash-firebase` Secret with
+            # FIREBASE_SERVICE_ACCOUNT_JSON (the service-account JSON, raw or
+            # base64) to enable push. `optional: true` keeps a cluster without
+            # credentials booting: the variable is then absent, and
+            # loadFirebaseConfig() reports the feature as off.
+            - name: FIREBASE_SERVICE_ACCOUNT_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: bkdash-firebase
+                  key: FIREBASE_SERVICE_ACCOUNT_JSON
+                  optional: true
           startupProbe:
             httpGet:
               path: /health/live

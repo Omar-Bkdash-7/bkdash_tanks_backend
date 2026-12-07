@@ -187,6 +187,24 @@ The composite URLs (`DATABASE_URL`, `AUTH_REDIS_URL`, …) are built inside the
 pod with Kubernetes' `$(VAR)` expansion from the variables above them, so each
 credential is declared once, in the Secret.
 
+### Firebase Admin (optional, P0.7)
+
+Push notifications are optional: the notification Deployment reads
+`FIREBASE_SERVICE_ACCOUNT_JSON` from a `bkdash-firebase` Secret with
+`optional: true`. When the Secret does not exist the variable is absent and
+the service boots with push off, which is why the default laptop cluster needs
+no Firebase account. To enable it, create the Secret from the service-account
+JSON downloaded in the Firebase console (Project settings → Service accounts):
+
+    kubectl -n bkdash create secret generic bkdash-firebase \
+      --from-file=FIREBASE_SERVICE_ACCOUNT_JSON=firebase-adminsdk.json
+
+The JSON already carries `project_id`; `FIREBASE_PROJECT_ID` is only needed
+when the credential comes from Application Default Credentials
+(`GOOGLE_APPLICATION_CREDENTIALS`, workload identity) instead. Staging and
+prod-like supply the same key from their secret store; an invalid value fails
+at boot, never on the first push, and an empty value means push is off.
+
 ## The Gateway API (M1.12.2)
 
 The cluster's HTTP entry point is the Kubernetes Gateway API, served by

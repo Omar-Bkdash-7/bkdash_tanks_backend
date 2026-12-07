@@ -5,6 +5,7 @@ import {
   loadConfig,
   PinoLoggerService,
 } from '@bkdash/common';
+import { loadFirebaseConfig } from '@bkdash/firebase';
 import { AppModule } from './app.module.js';
 import { loadNotificationConfig } from './config/notification.config.js';
 
@@ -12,6 +13,7 @@ async function bootstrap(): Promise<void> {
   // Fail fast BEFORE booting Nest: invalid environment never starts the app.
   const config = loadConfig();
   const notification = loadNotificationConfig();
+  const firebase = loadFirebaseConfig();
   const logger = createLogger({ level: config.logLevel });
 
   const app = await NestFactory.create(
@@ -20,6 +22,7 @@ async function bootstrap(): Promise<void> {
       logger,
       notification,
       rabbitUrl: notification.rabbitUrl,
+      ...(firebase === undefined ? {} : { firebase }),
     }),
     { logger: new PinoLoggerService(logger) },
   );

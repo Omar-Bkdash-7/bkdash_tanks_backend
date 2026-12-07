@@ -15,6 +15,7 @@ coverage
 # Local configuration and documentation
 .env
 .env.*
+secrets
 docs
 deploy
 tools
