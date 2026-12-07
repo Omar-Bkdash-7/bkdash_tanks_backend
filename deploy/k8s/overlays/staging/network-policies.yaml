@@ -1,0 +1,92 @@
+# staging - the reset/watchdog paths the base's default-deny does not cover.
+#
+# The base already allows egress to PostgreSQL/Redis and DNS for every pod.
+# The reset additionally needs the Gateway's HTTP port (the account seed signs
+# in through the public REST surface) and Mailpit's API port (it clears the
+# mailbox and reads the OTPs). The watchdog's only extra egress is the alert
+# webhook, which is outside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-staging-maintenance-egress
+  labels:
+    app.kubernetes.io/name: staging-maintenance
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: staging-maintenance
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - protocol: TCP
+          port: 3000
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mailpit
+      ports:
+        - protocol: TCP
+          port: 8025
+    # The optional alert webhook is an external HTTPS endpoint. This is the
+    # one staging-only relaxation: only the maintenance pods get it, only on
+    # 443, and the runbook tells the owner to remove it when no webhook is
+    # configured.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# The base's gateway ingress names only the Envoy proxy. The maintenance pod
+# is a second legitimate client: the account seed signs in through the public
+# REST surface, so the gateway must answer it on 3000.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-staging-maintenance-gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: staging-maintenance
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mailpit-staging-api
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: staging-maintenance
+      ports:
+        - protocol: TCP
+          port: 8025
