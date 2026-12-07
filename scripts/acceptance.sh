@@ -231,6 +231,10 @@ fi
 # ---- scenario --------------------------------------------------------------
 
 RUN_ID="$(date -u +%H%M%S)"
+# The date every document carries and the reports filter on. It is explicit on
+# each write because the services otherwise default to the factory's business
+# date (Asia/Damascus), which is a day ahead of UTC after 21:00 — a run near
+# midnight would book the sale outside the report window.
 TODAY="$(date -u +%F)"
 SCENARIO_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 : > "$REPORT_FILE"
@@ -392,7 +396,7 @@ fi
 # ---- 3) credit sale --------------------------------------------------------
 
 log 'Step 3: a credit sale of 10 × 50,000 SYP'
-invoice="$(request POST /invoices "{\"customerId\":\"$customer_id\",\"currency\":\"SYP\",\"deliveryMethod\":\"PICKUP\",\"note\":\"acceptance $RUN_ID\",\"lines\":[{\"itemId\":\"$fg_id\",\"quantity\":\"10\"}]}")" || true
+invoice="$(request POST /invoices "{\"customerId\":\"$customer_id\",\"currency\":\"SYP\",\"deliveryMethod\":\"PICKUP\",\"invoiceDate\":\"$TODAY\",\"note\":\"acceptance $RUN_ID\",\"lines\":[{\"itemId\":\"$fg_id\",\"quantity\":\"10\"}]}")" || true
 expect_status 201 'invoice created' || true
 invoice_id="$(jfield "$invoice" '.invoice.invoiceId')"
 assert_eq 'invoice currency' "$(jfield "$invoice" '.invoice.currency')" 'SYP'
@@ -437,11 +441,11 @@ fi
 # ---- 4) two payments -------------------------------------------------------
 
 log 'Step 4: 200,000 SYP by cash, then 20 USD at 15,000 settling 300,000 SYP'
-pay_syp="$(request POST /payments "{\"customerId\":\"$customer_id\",\"tenderCurrency\":\"SYP\",\"tenderAmount\":\"200000\",\"settleCurrency\":\"SYP\",\"method\":\"CASH\",\"accountId\":\"$cash_id\"}" -H "Idempotency-Key: acc-pay-syp-$RUN_ID")" || true
+pay_syp="$(request POST /payments "{\"customerId\":\"$customer_id\",\"tenderCurrency\":\"SYP\",\"tenderAmount\":\"200000\",\"settleCurrency\":\"SYP\",\"paymentDate\":\"$TODAY\",\"method\":\"CASH\",\"accountId\":\"$cash_id\"}" -H "Idempotency-Key: acc-pay-syp-$RUN_ID")" || true
 expect_status 201 'payment SYP created' || true
 assert_eq 'payment SYP currency' "$(jfield "$pay_syp" '.payment.tenderCurrency')" 'SYP'
 
-pay_usd="$(request POST /payments "{\"customerId\":\"$customer_id\",\"tenderCurrency\":\"USD\",\"tenderAmount\":\"20\",\"fxRate\":\"15000\",\"settleCurrency\":\"SYP\",\"settleAmount\":\"300000\",\"method\":\"BANK_TRANSFER\",\"accountId\":\"$bank_id\"}" -H "Idempotency-Key: acc-pay-usd-$RUN_ID")" || true
+pay_usd="$(request POST /payments "{\"customerId\":\"$customer_id\",\"tenderCurrency\":\"USD\",\"tenderAmount\":\"20\",\"fxRate\":\"15000\",\"settleCurrency\":\"SYP\",\"settleAmount\":\"300000\",\"paymentDate\":\"$TODAY\",\"method\":\"BANK_TRANSFER\",\"accountId\":\"$bank_id\"}" -H "Idempotency-Key: acc-pay-usd-$RUN_ID")" || true
 expect_status 201 'payment USD created' || true
 assert_eq 'payment USD currency' "$(jfield "$pay_usd" '.payment.tenderCurrency')" 'USD'
 
@@ -465,7 +469,7 @@ log 'Step 5: return 2 units to stock'
 invoice_line_id="$(printf '%s' "$invoice" | jq -r '.invoice.lines[0].lineId // empty' 2>/dev/null)"
 if [ -n "$invoice_line_id" ]; then
   # The idempotency key is a header on this route, not a body field.
-  request POST /returns "{\"invoiceId\":\"$invoice_id\",\"reason\":\"acceptance $RUN_ID\",\"lines\":[{\"invoiceLineId\":\"$invoice_line_id\",\"quantity\":\"2\",\"condition\":\"RESTOCK\"}]}" -H "Idempotency-Key: acc-rtn-$RUN_ID" >/dev/null || true
+  request POST /returns "{\"invoiceId\":\"$invoice_id\",\"returnDate\":\"$TODAY\",\"reason\":\"acceptance $RUN_ID\",\"lines\":[{\"invoiceLineId\":\"$invoice_line_id\",\"quantity\":\"2\",\"condition\":\"RESTOCK\"}]}" -H "Idempotency-Key: acc-rtn-$RUN_ID" >/dev/null || true
   expect_status 201 'return created' || true
 
   after_return="$(request GET "/invoices/$invoice_id")" || true
