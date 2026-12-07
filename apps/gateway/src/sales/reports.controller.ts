@@ -64,9 +64,11 @@ export class SalesReportsController {
       'currency; `customerId` to one customer. Rows are never paginated away: ' +
       'aging is a total, and a page would make the totals lie.',
   })
-  @ApiQuery({ name: 'asOf', required: false, description: 'Business date (YYYY-MM-DD); defaults to today.' })
-  @ApiQuery({ name: 'currency', required: false, description: 'Only this currency.' })
-  @ApiQuery({ name: 'customerId', required: false, description: 'Only this customer.' })
+  // P0.1: a parameter without `schema` publishes `schema: {}`, which a client
+  // generator cannot type. A query string always carries strings.
+  @ApiQuery({ name: 'asOf', required: false, schema: { type: 'string', format: 'date' }, description: 'Business date (YYYY-MM-DD); defaults to today.' })
+  @ApiQuery({ name: 'currency', required: false, schema: { type: 'string' }, description: 'Only this currency.' })
+  @ApiQuery({ name: 'customerId', required: false, schema: { type: 'string', format: 'uuid' }, description: 'Only this customer.' })
   /**
    * The documented 422 stays in the contract because removing a published
    * status is a breaking change the drift gate refuses, but neither reason can
