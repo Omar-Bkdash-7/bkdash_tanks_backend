@@ -160,7 +160,7 @@ jobs:
           merge-multiple: true
           path: digests
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc # 24
 
