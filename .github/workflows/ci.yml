@@ -260,7 +260,16 @@ jobs:
       # certificate for `placeholder.bkdash.invalid` must never be rendered.
       - name: Validate the staging overlay
         run: |
-          kubectl kustomize deploy/k8s/overlays/staging > /tmp/staging.yaml
+          # host.yaml deliberately ships `staging.example.invalid` so an
+          # unset staging deployment is obvious. CI renders a scratch copy
+          # with a test host: the replacements must run with a real value,
+          # and the checked-in default must not decide the job.
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          cp -a deploy "$scratch/deploy"
+          sed -i 's/^  HOST: .*/  HOST: ci.staging.bkdash.test/' \
+            "$scratch/deploy/k8s/overlays/staging/host.yaml"
+          kubectl kustomize "$scratch/deploy/k8s/overlays/staging" > /tmp/staging.yaml
           if grep -q '^kind: Secret$' /tmp/staging.yaml; then
             echo "staging must not carry Secrets; the stage's secret store supplies them" >&2
             exit 1
