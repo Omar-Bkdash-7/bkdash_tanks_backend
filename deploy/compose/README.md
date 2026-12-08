@@ -85,12 +85,12 @@ The three services run from the repository's one `Dockerfile`, behind the
 docker compose --profile apps up -d
 
 # From the repository root: the whole M1 login flow over HTTP
-scripts/smoke-m1.sh
+GATEWAY_URL=http://localhost:8081 scripts/smoke-m1.sh
 ```
 
 | Service | Container | Port | Notes |
 |---------|-----------|------|-------|
-| **gateway** | `bkdash-gateway` | `8080 → 3000` | the only published app port |
+| **gateway** | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | the only published app port; 8081 leaves 8080 to the kind cluster |
 | **auth** | `bkdash-auth` | internal `3000` | RPC over RabbitMQ, Redis, `bkdash_auth` |
 | **notification** | `bkdash-notification` | internal `3000` | consumes `notification.otp.send`, sends through Mailpit |
 | **migrate** | `bkdash-migrate` | — | one-shot: replays the committed migrations of auth + notification, then exits |
