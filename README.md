@@ -511,7 +511,7 @@ as six parallel jobs:
 | Integration (INT1 / INT2 / INT3) | `npm run test:int:1` / `:2` / `:3` over Testcontainers |
 | Build | `npm run build`, `npm run prisma:validate` |
 | Boot smoke (e2e) | `npm run test:e2e` |
-| Kustomize | `kubectl kustomize` + `kubeconform` for the dev and prod-like overlays |
+| Kustomize | `kubectl kustomize` + `kubeconform` for the dev, prod-like and staging overlays. The staging render substitutes a CI-only host for the committed `staging.example.invalid` placeholder, so the replacement check runs instead of failing on the default. |
 
 Every job installs with `npm ci` on the Node version from `.nvmrc` (24) with
 the npm cache enabled, and regenerates the gitignored Prisma clients before
