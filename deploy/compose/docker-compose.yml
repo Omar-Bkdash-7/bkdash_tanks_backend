@@ -269,9 +269,14 @@ services:
       FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
       # The app passes this to its Prisma module directly (no DATABASE_URL).
       NOTIFICATION_DATABASE_URL: postgresql://${NOTIFICATION_DB_USER}:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${NOTIFICATION_DB_NAME}
-      NOTIFICATION_SMTP_HOST: mailpit
-      NOTIFICATION_SMTP_PORT: 1025
+      # Mailpit by default; set the NOTIFICATION_SMTP_* values in .env to
+      # deliver through a real provider (M1.14: Gmail app password).
+      NOTIFICATION_SMTP_HOST: ${NOTIFICATION_SMTP_HOST:-mailpit}
+      NOTIFICATION_SMTP_PORT: ${NOTIFICATION_SMTP_PORT:-1025}
+      NOTIFICATION_SMTP_SECURE: ${NOTIFICATION_SMTP_SECURE:-false}
       NOTIFICATION_SMTP_FROM: ${NOTIFICATION_SMTP_FROM:-no-reply@bkdash.local}
+      NOTIFICATION_SMTP_USER: ${NOTIFICATION_SMTP_USER:-}
+      NOTIFICATION_SMTP_PASSWORD: ${NOTIFICATION_SMTP_PASSWORD:-}
       NOTIFICATION_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
       # P0.7, optional: the base64 service-account JSON turns Firebase Admin
       # on. Empty (the default) means the notification service boots without
