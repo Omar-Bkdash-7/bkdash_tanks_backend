@@ -58,8 +58,9 @@ stuck-return monitors already exist as RPC CronJobs).
 5. **The daily summary reads two databases directly, from the notification
    image.** `scripts/ops/daily-summary.mjs` queries sales (today's confirmed
    invoices, overdue receivables) and inventory (balances below
-   `items.min_stock_level`), and sends one message through the same Mailpit the
-   notification service uses. The image already owns SMTP and the job needs no
+   `items.min_stock_level`), and sends one message through the same transport
+   the notification service uses (Mailpit by default, SMTP with credentials).
+   The image already owns SMTP and the job needs no
    gateway, token or new service. The recipient is `BOOTSTRAP_ADMIN_EMAIL` from
    the `bkdash-auth` Secret: the owner is the address the platform was seeded
    for, and it already lives in a Secret.

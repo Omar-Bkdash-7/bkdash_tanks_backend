@@ -130,17 +130,23 @@ token), and `NotificationService` injects `PrismaService` by value import
 (Nest resolves classes at runtime; `import type` is erased).
 
 `loadNotificationConfig` validates `NOTIFICATION_DATABASE_URL`,
-`NOTIFICATION_SMTP_HOST/PORT/FROM` (Mailpit defaults `localhost:1025`,
-`no-reply@bkdash.local`) and `NOTIFICATION_RABBITMQ_URL` with the same
-aggregated fail-fast as `loadConfig`. The DB URL accepts **both** `postgres://`
+`NOTIFICATION_RABBITMQ_URL` and the optional `NOTIFICATION_SMTP_*` overrides
+with the same aggregated fail-fast as `loadConfig`. The credential pair chooses
+the transport: both `NOTIFICATION_SMTP_USER` and `NOTIFICATION_SMTP_PASSWORD`
+non-empty selects SMTP with the Gmail submission defaults
+(`smtp.gmail.com:587`, sender = the account); every other case — including
+empty Compose values and a half pair — uses Mailpit (`localhost:1025`,
+`no-reply@bkdash.local`). `NOTIFICATION_MAILPIT_HOST` names the Mailpit service
+in compose and Kubernetes, so a deployment never has to pin an SMTP host that
+would override the Gmail default. The DB URL accepts **both** `postgres://`
 and `postgresql://` schemes — Testcontainers returns the former, compose the
 latter.
 
 ### 7. Mailer behind a seam; Mailpit pinned everywhere
 
-`Mailer` wraps one nodemailer transport (`secure: false` — Mailpit speaks
-STARTTLS/none on the MSA port; credentials belong to the task that adds a
-real provider). Tests fake `send` without SMTP. Mailpit is pinned
+`Mailer` wraps one nodemailer transport and selects AUTH plus mandatory
+STARTTLS from the configured credentials (`secure: false` for Mailpit and
+Gmail 587; implicit TLS on 465). Tests fake `send` without SMTP. Mailpit is pinned
 **v1.33.1** in `libs/testing` (`startMailpit`, GenericContainer with ports
 1025 SMTP / 8025 REST API), in `deploy/compose/.env(.example)`
 (`MAILPIT_VERSION`), and nowhere uses `latest` — the steering rule. The

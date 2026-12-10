@@ -5,15 +5,19 @@
  *
  * It reads the two databases that own those facts directly — the sales schema
  * for invoices and receivables, the inventory schema for balances against
- * `items.min_stock_level` — and sends one message through the same Mailpit the
- * notification service uses. No gateway, no token: the Job's exit code is the
- * result (0 sent, 1 the mail or a query failed, 2 configuration missing).
+ * `items.min_stock_level` — and sends one message through the same transport
+ * the notification service uses. No gateway, no token: the Job's exit code is
+ * the result (0 sent, 1 the mail or a query failed, 2 configuration missing).
  *
  * Environment:
  *   SALES_DATABASE_URL / INVENTORY_DATABASE_URL   the two databases
- *   NOTIFICATION_SMTP_HOST / NOTIFICATION_SMTP_PORT / NOTIFICATION_SMTP_FROM
  *   OWNER_EMAIL      where the summary goes (bkdash-auth's BOOTSTRAP_ADMIN_EMAIL)
  *   BASE_CURRENCY    the currency the totals are reported in (default SYP)
+ *
+ * Email delivery follows the notification service: both
+ * NOTIFICATION_SMTP_USER and NOTIFICATION_SMTP_PASSWORD select SMTP (Gmail
+ * defaults); otherwise it sends to Mailpit. NOTIFICATION_SMTP_HOST/PORT/FROM
+ * and NOTIFICATION_MAILPIT_HOST are optional overrides.
  */
 import pg from 'pg';
 import nodemailer from 'nodemailer';
@@ -23,17 +27,27 @@ function fail(code, message) {
   process.exit(code);
 }
 
-const required = [
-  'SALES_DATABASE_URL',
-  'INVENTORY_DATABASE_URL',
-  'NOTIFICATION_SMTP_HOST',
-  'NOTIFICATION_SMTP_PORT',
-  'NOTIFICATION_SMTP_FROM',
-  'OWNER_EMAIL',
-];
+const required = ['SALES_DATABASE_URL', 'INVENTORY_DATABASE_URL', 'OWNER_EMAIL'];
 for (const name of required) {
   if (!process.env[name]) fail(2, `${name} is not set`);
 }
+
+const user = process.env.NOTIFICATION_SMTP_USER?.trim() || undefined;
+const password = process.env.NOTIFICATION_SMTP_PASSWORD?.trim() || undefined;
+const useSmtp = user !== undefined && password !== undefined;
+if ((user === undefined) !== (password === undefined)) {
+  console.warn(
+    'daily-summary: NOTIFICATION_SMTP_USER and NOTIFICATION_SMTP_PASSWORD ' +
+      'must be set together; using Mailpit',
+  );
+}
+
+const secure = (process.env.NOTIFICATION_SMTP_SECURE ?? 'false').toLowerCase() === 'true';
+const smtpHost = useSmtp
+  ? process.env.NOTIFICATION_SMTP_HOST || 'smtp.gmail.com'
+  : process.env.NOTIFICATION_MAILPIT_HOST || process.env.NOTIFICATION_SMTP_HOST || 'localhost';
+const smtpPort = Number(process.env.NOTIFICATION_SMTP_PORT || (useSmtp ? 587 : 1025));
+const smtpFrom = process.env.NOTIFICATION_SMTP_FROM || (useSmtp ? user : 'no-reply@bkdash.local');
 
 const currency = process.env.BASE_CURRENCY || 'SYP';
 
@@ -115,18 +129,38 @@ async function main() {
   const body = render(summary);
   const date = new Date().toISOString().slice(0, 10);
   const transport = nodemailer.createTransport({
-    host: process.env.NOTIFICATION_SMTP_HOST,
-    port: Number(process.env.NOTIFICATION_SMTP_PORT),
-    secure: false,
+    host: smtpHost,
+    port: smtpPort,
+    secure,
+    ...(useSmtp
+      ? {
+          auth: { user, pass: password },
+          ...(secure ? {} : { requireTLS: true }),
+        }
+      : {}),
+    tls: { rejectUnauthorized: true },
   });
-  await transport.sendMail({
-    from: process.env.NOTIFICATION_SMTP_FROM,
-    to: process.env.OWNER_EMAIL,
-    subject: `Bkdash daily summary — ${date}`,
-    text: body,
-  });
+  try {
+    await transport.sendMail({
+      from: smtpFrom,
+      to: process.env.OWNER_EMAIL,
+      subject: `Bkdash daily summary — ${date}`,
+      text: body,
+    });
+  } finally {
+    transport.close();
+  }
 
-  console.log(JSON.stringify({ date, to: process.env.OWNER_EMAIL, summary, body }));
+  console.log(
+    JSON.stringify({
+      date,
+      via: useSmtp ? 'smtp' : 'mailpit',
+      host: smtpHost,
+      to: process.env.OWNER_EMAIL,
+      summary,
+      body,
+    }),
+  );
 }
 
 main().catch((error) => {

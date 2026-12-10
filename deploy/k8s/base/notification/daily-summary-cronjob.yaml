@@ -89,13 +89,10 @@ spec:
                   value: "postgresql://$(SALES_DB_USER):$(SALES_DB_PASSWORD)@postgres:5432/$(SALES_DB_NAME)"
                 - name: INVENTORY_DATABASE_URL
                   value: "postgresql://$(INVENTORY_DB_USER):$(INVENTORY_DB_PASSWORD)@postgres:5432/$(INVENTORY_DB_NAME)"
-                # --- SMTP: the Mailpit Service of this namespace ---
-                - name: NOTIFICATION_SMTP_HOST
+                # --- email transport: the Mailpit Service of this namespace ---
+                # No credentials -> Mailpit; port and sender use its defaults.
+                - name: NOTIFICATION_MAILPIT_HOST
                   value: "mailpit"
-                - name: NOTIFICATION_SMTP_PORT
-                  value: "1025"
-                - name: NOTIFICATION_SMTP_FROM
-                  value: "no-reply@bkdash.local"
                 - name: OWNER_EMAIL
                   valueFrom:
                     secretKeyRef:

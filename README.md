@@ -365,11 +365,10 @@ RABBITMQ_URL="amqp://guest:guest@localhost:5672"
 # Redis
 REDIS_URL="redis://localhost:6380"
 
-# Mail (Mailpit for local, real SMTP for production)
-SMTP_HOST="localhost"
-SMTP_PORT="1025"
-SMTP_USER=""
-SMTP_PASS=""
+# Email (apps/notification). Set both credentials to send through SMTP with
+# Gmail's defaults; leave either empty to keep Mailpit on localhost:1025.
+NOTIFICATION_SMTP_USER=""
+NOTIFICATION_SMTP_PASSWORD=""
 
 # JWT Keys (generate with openssl)
 JWT_PUBLIC_KEY="..."

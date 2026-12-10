@@ -2,21 +2,22 @@ import { z } from 'zod';
 
 /**
  * Validated SMTP/broker configuration for apps/notification (M1.3,
- * docs/design/11-notification.md): Mailpit as the local default, an
- * envelope sender, and the RabbitMQ URL that carries the ephemeral
- * `notification.otp.send` command. NOTIFICATION_DATABASE_URL is validated
- * by the Prisma tooling, not here.
+ * docs/design/11-notification.md).
  *
- * M1.14 adds real SMTP delivery: `NOTIFICATION_SMTP_USER` and
- * `NOTIFICATION_SMTP_PASSWORD` turn on SMTP AUTH (Gmail app password in the
- * reference deployment), and `NOTIFICATION_SMTP_SECURE` selects implicit TLS
- * (port 465). STARTTLS is required whenever credentials are configured and
- * implicit TLS is off, which is Gmail's submission port 587.
+ * The transport is selected by the credentials (M1.14, revised): when both
+ * `NOTIFICATION_SMTP_USER` and `NOTIFICATION_SMTP_PASSWORD` are non-empty the
+ * service sends through SMTP with Gmail's submission defaults
+ * (`smtp.gmail.com:587`, sender = the account). In every other case —
+ * including empty Compose values and an incomplete pair — it sends through
+ * Mailpit (`localhost:1025`, `no-reply@bkdash.local`). The host, port, sender
+ * and implicit-TLS variables remain optional overrides for other providers.
  */
 export interface NotificationConfig {
   /** Postgres connection string of the `notifications` ledger. */
   databaseUrl: string;
-  /** SMTP server (Mailpit in development, Gmail in the reference deployment). */
+  /** Which transport the configured credentials selected. */
+  smtpMode: 'smtp' | 'mailpit';
+  /** SMTP server (Mailpit by default, Gmail when credentials are set). */
   smtpHost: string;
   smtpPort: number;
   /** Envelope sender of every outgoing email. */
@@ -27,74 +28,72 @@ export interface NotificationConfig {
   smtpPassword?: string;
   /** Implicit TLS (true for port 465, false for STARTTLS/plain). */
   smtpSecure: boolean;
+  /** True when exactly one credential was set and the pair was ignored. */
+  smtpCredentialsIncomplete: boolean;
   /** RabbitMQ that carries the ephemeral `notification.otp.send` command. */
   rabbitUrl: string;
 }
 
-/** A trimmed value, with an empty string treated as "not configured". */
-const optionalText = z
-  .string()
-  .trim()
-  .optional()
-  .transform((value) => (value === undefined || value === '' ? undefined : value));
+/** An empty value is absent: Compose and k8s produce empty strings for keys. */
+const emptyToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
 
-export const notificationConfigSchema = z
-  .object({
-    NOTIFICATION_DATABASE_URL: z
-      .string()
-      .trim()
-      .refine(
-        (value) => /^postgres(ql)?:\/\//.test(value),
-        'must be a postgres:// (or postgresql://) connection string',
-      )
-      .describe('Connection string of the notifications ledger database'),
-    NOTIFICATION_SMTP_HOST: z
-      .string()
-      .trim()
-      .min(1)
-      .default('localhost')
-      .describe('SMTP server host (Mailpit in development)'),
-    NOTIFICATION_SMTP_PORT: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(65535)
-      .default(1025)
-      .describe('SMTP server port'),
-    NOTIFICATION_SMTP_FROM: z
-      .email()
-      .default('no-reply@bkdash.local')
-      .describe('Envelope sender of every outgoing notification email'),
-    NOTIFICATION_SMTP_SECURE: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .pipe(z.enum(['true', 'false']))
-      .default('false')
-      .transform((value) => value === 'true')
-      .describe('Use implicit TLS (true for port 465)'),
-    NOTIFICATION_SMTP_USER: optionalText.describe(
-      'SMTP AUTH user; set together with NOTIFICATION_SMTP_PASSWORD',
-    ),
-    NOTIFICATION_SMTP_PASSWORD: optionalText.describe(
-      'SMTP AUTH password; never logged or persisted',
-    ),
-    NOTIFICATION_RABBITMQ_URL: z
-      .string()
-      .trim()
-      .min(1, 'amqp://user:password@host:port')
-      .describe('RabbitMQ URL carrying the ephemeral notification.otp.send command'),
-  })
-  .superRefine((value, ctx) => {
-    const hasUser = value.NOTIFICATION_SMTP_USER !== undefined;
-    const hasPassword = value.NOTIFICATION_SMTP_PASSWORD !== undefined;
-    if (hasUser === hasPassword) return;
-    ctx.addIssue({
-      code: 'custom',
-      path: [hasUser ? 'NOTIFICATION_SMTP_PASSWORD' : 'NOTIFICATION_SMTP_USER'],
-      message: 'SMTP user and password must be configured together',
-    });
-  });
+const optionalText = z.preprocess(emptyToUndefined, z.string().trim().min(1).optional());
+
+const optionalEmail = z.preprocess(emptyToUndefined, z.email().optional());
+
+const optionalPort = z.preprocess(
+  emptyToUndefined,
+  z.coerce.number().int().min(1).max(65535).optional(),
+);
+
+const optionalBoolean = z
+  .preprocess(
+    (value) => {
+      if (typeof value !== 'string') return value;
+      const normalized = value.trim().toLowerCase();
+      return normalized === '' ? undefined : normalized;
+    },
+    z.enum(['true', 'false']).default('false'),
+  )
+  .transform((value) => value === 'true');
+
+export const notificationConfigSchema = z.object({
+  NOTIFICATION_DATABASE_URL: z
+    .string()
+    .trim()
+    .refine(
+      (value) => /^postgres(ql)?:\/\//.test(value),
+      'must be a postgres:// (or postgresql://) connection string',
+    )
+    .describe('Connection string of the notifications ledger database'),
+  NOTIFICATION_SMTP_HOST: optionalText.describe(
+    'SMTP host; defaults to smtp.gmail.com with credentials, localhost without',
+  ),
+  NOTIFICATION_SMTP_PORT: optionalPort.describe(
+    'SMTP port; defaults to 587 with credentials, 1025 without',
+  ),
+  NOTIFICATION_SMTP_FROM: optionalEmail.describe(
+    'Sender; defaults to NOTIFICATION_SMTP_USER with credentials, no-reply@bkdash.local without',
+  ),
+  NOTIFICATION_SMTP_SECURE: optionalBoolean.describe(
+    'Use implicit TLS (true for port 465); defaults to false',
+  ),
+  NOTIFICATION_SMTP_USER: optionalEmail.describe(
+    'SMTP AUTH user; set together with NOTIFICATION_SMTP_PASSWORD to use SMTP instead of Mailpit',
+  ),
+  NOTIFICATION_SMTP_PASSWORD: optionalText.describe(
+    'SMTP AUTH password; never logged or persisted',
+  ),
+  NOTIFICATION_MAILPIT_HOST: optionalText.describe(
+    'Mailpit host when SMTP credentials are absent; defaults to localhost',
+  ),
+  NOTIFICATION_RABBITMQ_URL: z
+    .string()
+    .trim()
+    .min(1, 'amqp://user:password@host:port')
+    .describe('RabbitMQ URL carrying the ephemeral notification.otp.send command'),
+});
 
 /**
  * Parses and validates raw environment values (aggregated fail-fast like
@@ -111,16 +110,28 @@ export function loadNotificationConfig(
     throw new Error(`Invalid notification environment configuration, fix before boot:\n${issues}`);
   }
   const env2 = parsed.data;
+  const smtpUser = env2.NOTIFICATION_SMTP_USER;
+  const smtpPassword = env2.NOTIFICATION_SMTP_PASSWORD;
+  const useSmtp = smtpUser !== undefined && smtpPassword !== undefined;
+  const smtpAuth =
+    smtpUser !== undefined && smtpPassword !== undefined ? { smtpUser, smtpPassword } : {};
+  const smtpHost = useSmtp
+    ? (env2.NOTIFICATION_SMTP_HOST ?? 'smtp.gmail.com')
+    : (env2.NOTIFICATION_MAILPIT_HOST ?? env2.NOTIFICATION_SMTP_HOST ?? 'localhost');
+  const smtpPort = env2.NOTIFICATION_SMTP_PORT ?? (useSmtp ? 587 : 1025);
+  const smtpFrom =
+    env2.NOTIFICATION_SMTP_FROM ??
+    (useSmtp && smtpUser !== undefined ? smtpUser : 'no-reply@bkdash.local');
+
   return Object.freeze({
     databaseUrl: env2.NOTIFICATION_DATABASE_URL,
-    smtpHost: env2.NOTIFICATION_SMTP_HOST,
-    smtpPort: env2.NOTIFICATION_SMTP_PORT,
-    smtpFrom: env2.NOTIFICATION_SMTP_FROM,
-    ...(env2.NOTIFICATION_SMTP_USER === undefined ? {} : { smtpUser: env2.NOTIFICATION_SMTP_USER }),
-    ...(env2.NOTIFICATION_SMTP_PASSWORD === undefined
-      ? {}
-      : { smtpPassword: env2.NOTIFICATION_SMTP_PASSWORD }),
+    smtpMode: useSmtp ? 'smtp' : 'mailpit',
+    smtpHost,
+    smtpPort,
+    smtpFrom,
+    ...smtpAuth,
     smtpSecure: env2.NOTIFICATION_SMTP_SECURE,
+    smtpCredentialsIncomplete: (smtpUser === undefined) !== (smtpPassword === undefined),
     rabbitUrl: env2.NOTIFICATION_RABBITMQ_URL,
   } satisfies NotificationConfig);
 }
