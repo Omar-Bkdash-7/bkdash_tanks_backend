@@ -76,8 +76,24 @@ Auth: none
 ```
 
 The notification service uses Mailpit by default. Setting both
-`NOTIFICATION_SMTP_USER` and `NOTIFICATION_SMTP_PASSWORD` in `.env` switches
-it to SMTP with Gmail's submission defaults; no host or sender is required.
+`NOTIFICATION_SMTP_USER` and `NOTIFICATION_SMTP_PASSWORD` in **this
+directory's** `.env` switches it to SMTP with Gmail's submission defaults; no
+host or sender is required. Compose does not read the repository-root `.env`,
+so credentials kept there only reach a service started from source.
+
+After changing the credentials, recreate the notification container so it
+picks up the new environment (and rebuild it if the SMTP-selection code is
+newer than the image):
+
+```bash
+docker compose --profile apps up -d --build --no-deps notification
+docker compose logs notification | grep smtp_transport
+```
+
+The startup line shows `"smtpMode":"smtp"` when real delivery is active and
+`"smtpMode":"mailpit"` when messages stay in the Mailpit UI. The M1.10 smoke
+script reads the OTP from Mailpit, so it needs Mailpit mode: temporarily
+unset the two credentials (or use a separate `--env-file`) when running it.
 
 ## Running the applications (M1.10)
 

@@ -380,7 +380,11 @@ SECONDARY_CURRENCY="USD"
 FACTORY_TIMEZONE="Asia/Damascus"
 ```
 
-See `deploy/compose/.env.example` for a complete template.
+See `deploy/compose/.env.example` for a complete template. When the stack runs
+through Compose, put `NOTIFICATION_SMTP_USER`/`NOTIFICATION_SMTP_PASSWORD` in
+`deploy/compose/.env` instead: Compose reads that file, not this root `.env`,
+and the notification container logs `smtpMode=mailpit` when real delivery is
+off.
 
 ## Key Concepts
 
