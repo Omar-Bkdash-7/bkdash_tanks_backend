@@ -4,90 +4,125 @@ import { loadNotificationConfig } from './notification.config.js';
 const valid = {
   NOTIFICATION_DATABASE_URL:
     'postgresql://bkdash_notification_user:pw@localhost:5434/bkdash_notification',
-  NOTIFICATION_SMTP_HOST: 'localhost',
-  NOTIFICATION_SMTP_PORT: '1025',
-  NOTIFICATION_SMTP_FROM: 'no-reply@bkdash.local',
   NOTIFICATION_RABBITMQ_URL: 'amqp://admin:pw@localhost:5672',
 };
 
 describe('loadNotificationConfig', () => {
-  it('parses the validated environment into the app-facing fields', () => {
+  it('defaults to Mailpit when no SMTP credentials are configured', () => {
     const config = loadNotificationConfig(valid);
 
     expect(config.databaseUrl).toContain('bkdash_notification');
+    expect(config.smtpMode).toBe('mailpit');
     expect(config.smtpHost).toBe('localhost');
     expect(config.smtpPort).toBe(1025);
     expect(config.smtpFrom).toBe('no-reply@bkdash.local');
     expect(config.smtpUser).toBeUndefined();
     expect(config.smtpPassword).toBeUndefined();
     expect(config.smtpSecure).toBe(false);
+    expect(config.smtpCredentialsIncomplete).toBe(false);
     expect(config.rabbitUrl).toContain('amqp://');
     expect(Object.isFrozen(config)).toBe(true);
   });
 
-  it('applies the Mailpit defaults for SMTP', () => {
-    const config = loadNotificationConfig({
-      NOTIFICATION_DATABASE_URL: valid.NOTIFICATION_DATABASE_URL,
-      NOTIFICATION_RABBITMQ_URL: valid.NOTIFICATION_RABBITMQ_URL,
-    });
-
-    expect(config.smtpHost).toBe('localhost');
-    expect(config.smtpPort).toBe(1025);
-    expect(config.smtpFrom).toBe('no-reply@bkdash.local');
-    expect(config.smtpUser).toBeUndefined();
-    expect(config.smtpSecure).toBe(false);
-  });
-
-  it('accepts SMTP AUTH for a real provider', () => {
+  it('uses a deployment Mailpit host without changing the other defaults', () => {
     const config = loadNotificationConfig({
       ...valid,
-      NOTIFICATION_SMTP_HOST: 'smtp.gmail.com',
-      NOTIFICATION_SMTP_PORT: '587',
-      NOTIFICATION_SMTP_FROM: 'notifications@example.com',
+      NOTIFICATION_MAILPIT_HOST: 'mailpit',
+    });
+
+    expect(config.smtpMode).toBe('mailpit');
+    expect(config.smtpHost).toBe('mailpit');
+    expect(config.smtpPort).toBe(1025);
+    expect(config.smtpFrom).toBe('no-reply@bkdash.local');
+  });
+
+  it('accepts explicit Mailpit overrides', () => {
+    const config = loadNotificationConfig({
+      ...valid,
+      NOTIFICATION_SMTP_HOST: 'mailpit.test',
+      NOTIFICATION_SMTP_PORT: '2525',
+      NOTIFICATION_SMTP_FROM: 'dev@example.com',
+    });
+
+    expect(config.smtpMode).toBe('mailpit');
+    expect(config.smtpHost).toBe('mailpit.test');
+    expect(config.smtpPort).toBe(2525);
+    expect(config.smtpFrom).toBe('dev@example.com');
+  });
+
+  it('selects SMTP with Gmail defaults from the credential pair alone', () => {
+    const config = loadNotificationConfig({
+      ...valid,
+      NOTIFICATION_MAILPIT_HOST: 'mailpit',
       NOTIFICATION_SMTP_USER: 'notifications@example.com',
       NOTIFICATION_SMTP_PASSWORD: 'test-app-password',
     });
 
+    expect(config.smtpMode).toBe('smtp');
     expect(config.smtpHost).toBe('smtp.gmail.com');
     expect(config.smtpPort).toBe(587);
+    expect(config.smtpFrom).toBe('notifications@example.com');
     expect(config.smtpUser).toBe('notifications@example.com');
     expect(config.smtpPassword).toBe('test-app-password');
     expect(config.smtpSecure).toBe(false);
+    expect(config.smtpCredentialsIncomplete).toBe(false);
   });
 
-  it('treats empty compose variables as absent credentials', () => {
+  it('honours explicit SMTP overrides for another provider', () => {
     const config = loadNotificationConfig({
       ...valid,
+      NOTIFICATION_SMTP_HOST: 'smtp.example.com',
+      NOTIFICATION_SMTP_PORT: '465',
+      NOTIFICATION_SMTP_SECURE: 'TRUE',
+      NOTIFICATION_SMTP_FROM: 'alerts@example.com',
+      NOTIFICATION_SMTP_USER: 'notifications@example.com',
+      NOTIFICATION_SMTP_PASSWORD: 'test-app-password',
+    });
+
+    expect(config.smtpMode).toBe('smtp');
+    expect(config.smtpHost).toBe('smtp.example.com');
+    expect(config.smtpPort).toBe(465);
+    expect(config.smtpFrom).toBe('alerts@example.com');
+    expect(config.smtpSecure).toBe(true);
+  });
+
+  it('falls back to Mailpit when the credential pair is incomplete', () => {
+    const withUser = loadNotificationConfig({
+      ...valid,
+      NOTIFICATION_SMTP_USER: 'notifications@example.com',
+    });
+    expect(withUser.smtpMode).toBe('mailpit');
+    expect(withUser.smtpUser).toBeUndefined();
+    expect(withUser.smtpCredentialsIncomplete).toBe(true);
+
+    const withPassword = loadNotificationConfig({
+      ...valid,
+      NOTIFICATION_SMTP_PASSWORD: 'test-app-password',
+    });
+    expect(withPassword.smtpMode).toBe('mailpit');
+    expect(withPassword.smtpPassword).toBeUndefined();
+    expect(withPassword.smtpCredentialsIncomplete).toBe(true);
+  });
+
+  it('treats empty compose variables as absent', () => {
+    const config = loadNotificationConfig({
+      ...valid,
+      NOTIFICATION_SMTP_HOST: '',
+      NOTIFICATION_SMTP_PORT: '',
+      NOTIFICATION_SMTP_FROM: '',
+      NOTIFICATION_SMTP_SECURE: '',
       NOTIFICATION_SMTP_USER: '',
       NOTIFICATION_SMTP_PASSWORD: '',
     });
 
+    expect(config.smtpMode).toBe('mailpit');
+    expect(config.smtpHost).toBe('localhost');
+    expect(config.smtpPort).toBe(1025);
+    expect(config.smtpFrom).toBe('no-reply@bkdash.local');
     expect(config.smtpUser).toBeUndefined();
     expect(config.smtpPassword).toBeUndefined();
-  });
-
-  it('reads implicit TLS for port 465', () => {
-    const config = loadNotificationConfig({
-      ...valid,
-      NOTIFICATION_SMTP_SECURE: 'TRUE',
-    });
-
-    expect(config.smtpSecure).toBe(true);
-  });
-
-  it('refuses half of an SMTP credential pair', () => {
-    expect(() =>
-      loadNotificationConfig({
-        ...valid,
-        NOTIFICATION_SMTP_USER: 'notifications@example.com',
-      }),
-    ).toThrow(/NOTIFICATION_SMTP_PASSWORD/);
-    expect(() =>
-      loadNotificationConfig({
-        ...valid,
-        NOTIFICATION_SMTP_PASSWORD: 'app-password',
-      }),
-    ).toThrow(/NOTIFICATION_SMTP_USER/);
+    expect(config.smtpSecure).toBe(false);
+    expect(config.smtpCredentialsIncomplete).toBe(false);
   });
 
   it('accepts both postgres:// and postgresql:// schemes for the database URL', () => {

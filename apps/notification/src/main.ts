@@ -1,10 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import {
-  AllExceptionsFilter,
-  createLogger,
-  loadConfig,
-  PinoLoggerService,
-} from '@bkdash/common';
+import { AllExceptionsFilter, createLogger, loadConfig, PinoLoggerService } from '@bkdash/common';
 import { loadFirebaseConfig } from '@bkdash/firebase';
 import { AppModule } from './app.module.js';
 import { loadNotificationConfig } from './config/notification.config.js';
@@ -15,6 +10,19 @@ async function bootstrap(): Promise<void> {
   const notification = loadNotificationConfig();
   const firebase = loadFirebaseConfig();
   const logger = createLogger({ level: config.logLevel });
+  if (notification.smtpCredentialsIncomplete) {
+    logger.warn(
+      'NOTIFICATION_SMTP_USER and NOTIFICATION_SMTP_PASSWORD must be set together; using Mailpit',
+    );
+  }
+  logger.info(
+    {
+      smtpMode: notification.smtpMode,
+      smtpHost: notification.smtpHost,
+      smtpPort: notification.smtpPort,
+    },
+    'notification.smtp_transport',
+  );
 
   const app = await NestFactory.create(
     AppModule.forRoot({

@@ -75,6 +75,10 @@ Port: 1025
 Auth: none
 ```
 
+The notification service uses Mailpit by default. Setting both
+`NOTIFICATION_SMTP_USER` and `NOTIFICATION_SMTP_PASSWORD` in `.env` switches
+it to SMTP with Gmail's submission defaults; no host or sender is required.
+
 ## Running the applications (M1.10)
 
 The three services run from the repository's one `Dockerfile`, behind the
@@ -92,7 +96,7 @@ GATEWAY_URL=http://localhost:8081 scripts/smoke-m1.sh
 |---------|-----------|------|-------|
 | **gateway** | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | the only published app port; 8081 leaves 8080 to the kind cluster |
 | **auth** | `bkdash-auth` | internal `3000` | RPC over RabbitMQ, Redis, `bkdash_auth` |
-| **notification** | `bkdash-notification` | internal `3000` | consumes `notification.otp.send`, sends through Mailpit |
+| **notification** | `bkdash-notification` | internal `3000` | consumes `notification.otp.send`, sends through Mailpit by default (SMTP with credentials) |
 | **migrate** | `bkdash-migrate` | — | one-shot: replays the committed migrations of auth + notification, then exits |
 
 `auth` and `notification` start only after `apps-migrate` completes, so a

@@ -90,13 +90,12 @@ spec:
             - name: NOTIFICATION_RABBITMQ_URL
               value: "amqp://$(RABBITMQ_DEFAULT_USER):$(RABBITMQ_DEFAULT_PASS)@rabbitmq:5672"
 
-            # --- SMTP (the Mailpit Service of this namespace) ---
-            - name: NOTIFICATION_SMTP_HOST
+            # --- email transport (the Mailpit Service of this namespace) ---
+            # The service defaults to Mailpit when no SMTP credentials exist;
+            # this only names the in-cluster host. Port and sender fall back to
+            # 1025 and no-reply@bkdash.local.
+            - name: NOTIFICATION_MAILPIT_HOST
               value: "mailpit"
-            - name: NOTIFICATION_SMTP_PORT
-              value: "1025"
-            - name: NOTIFICATION_SMTP_FROM
-              value: "no-reply@bkdash.local"
 
             # --- Firebase Admin / FCM (P0.7, OPTIONAL) ---
             # Create the `bkdash-firebase` Secret with
