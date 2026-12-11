@@ -64,7 +64,7 @@ jobs:
           [auth, notification, gateway, inventory, procurement, production, sales, hr, finance]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # GHCR requires a lowercase path. `github.repository_owner` keeps the
       # account's own casing (Omar-Bkdash-7), which the registry rejects, so

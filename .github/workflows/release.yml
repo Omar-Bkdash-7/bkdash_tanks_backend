@@ -73,7 +73,7 @@ jobs:
             target: migrate
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # GHCR requires a lowercase path; `github.repository_owner` keeps the
       # account's own casing, which the registry rejects.
@@ -149,7 +149,7 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The generated notes walk the history back to the previous tag.
           fetch-depth: 0
