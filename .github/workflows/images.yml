@@ -90,7 +90,7 @@ jobs:
       # the default branch, the tag name only on a tag push.
       - name: Derive tags and labels
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
