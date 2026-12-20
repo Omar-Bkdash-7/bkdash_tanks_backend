@@ -7,8 +7,8 @@
 # forwards `/metrics`, which is what keeps this surface inside the cluster.
 #
 # RBAC is a namespaced Role: reading pods in `bkdash` is all pod discovery
-# needs. No Alertmanager at this stage (the milestone says so) — the dashboards
-# are the alerting.
+# needs. Alert rules and Alertmanager (task 1.9) turn the same signals into
+# webhook notifications; the dashboards remain for diagnosis.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -52,6 +52,14 @@ data:
     global:
       scrape_interval: 15s
       evaluation_interval: 15s
+
+    rule_files:
+      - /etc/prometheus/rules/*.yml
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ['alertmanager:9093']
 
     scrape_configs:
       # Every pod that asks to be scraped. `namespaces.names` keeps discovery
@@ -156,6 +164,9 @@ spec:
             - name: config
               mountPath: /etc/prometheus
               readOnly: true
+            - name: rules
+              mountPath: /etc/prometheus/rules
+              readOnly: true
             - name: data
               mountPath: /prometheus
             - name: tmp
@@ -164,6 +175,9 @@ spec:
         - name: config
           configMap:
             name: prometheus-config
+        - name: rules
+          configMap:
+            name: prometheus-alert-rules
         - name: data
           emptyDir: {}
         - name: tmp

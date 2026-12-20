@@ -359,6 +359,8 @@ spec:
           port: 15692
         - protocol: TCP
           port: 9090
+        - protocol: TCP
+          port: 9093
     # Pod discovery: Prometheus reads the pod list from the API server, whose
     # address in kind is the node itself, outside every pod selector.
     - to:
@@ -394,3 +396,36 @@ spec:
           port: 9090
         - protocol: TCP
           port: 3000
+---
+# Alertmanager answers Prometheus on 9093 and may send its webhook receiver
+# outside the cluster on 80/443; every other path stays denied.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alertmanager
+  labels:
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9093
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80

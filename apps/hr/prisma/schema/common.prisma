@@ -20,6 +20,8 @@ model OutboxEvent {
   lastError     String?   @map("last_error") @db.Text
 
   @@index([occurredAt], where: { publishedAt: null })
+  // Retention sweeps delete published rows by age (ADR-072).
+  @@index([publishedAt])
   @@map("outbox_events")
 }
 
@@ -29,6 +31,8 @@ model ProcessedMessage {
   processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
 
   @@id([consumer, messageId])
+  // Retention sweeps delete dedupe rows by age (ADR-072).
+  @@index([processedAt])
   @@map("processed_messages")
 }
 
@@ -89,5 +93,7 @@ model IdempotencyKey {
   expiresAt    DateTime          @map("expires_at") @db.Timestamptz(6)
 
   @@id([scope, key])
+  // Retention sweeps delete expired keys (ADR-072).
+  @@index([expiresAt])
   @@map("idempotency_keys")
 }

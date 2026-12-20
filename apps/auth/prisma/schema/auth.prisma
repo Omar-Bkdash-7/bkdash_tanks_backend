@@ -134,5 +134,7 @@ model AuthEvent {
 
   @@index([userId, createdAt])
   @@index([type, createdAt])
+  // Retention sweeps old events by age (ADR-072).
+  @@index([createdAt])
   @@map("auth_events")
 }

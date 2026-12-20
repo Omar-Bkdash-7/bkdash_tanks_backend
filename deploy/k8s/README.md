@@ -358,9 +358,11 @@ annotation:
         prometheus.io/path: /metrics
 ```
 
-Prometheus and Grafana are **opt-in** because they cost about half a gigabyte;
-the base list does not include them. Apply the stack when the dashboards are
-wanted, then port-forward:
+Prometheus, Alertmanager and Grafana are **opt-in** because they cost about
+half a gigabyte; the base list does not include them. Alertmanager sends the
+firing rules (`alert-rules.yaml`) to the webhook URL in the optional
+`bkdash-alerts` Secret — see `docs/runbooks/alerting.md`. Apply the stack when
+the dashboards and pages are wanted, then port-forward:
 
 ```sh
 kubectl apply -k deploy/k8s/base/observability
@@ -433,5 +435,6 @@ build the same ten images twice.
 
 ## Not here yet
 
-NetworkPolicies and digest pinning are M6.6 and are in the tree; long-term
-metric storage, Alertmanager and kube-state-metrics are not part of M6.9.
+NetworkPolicies and digest pinning are M6.6 and are in the tree. Alertmanager
+and its alert rules arrived in task 1.9; long-term metric storage and
+kube-state-metrics are still out of scope.

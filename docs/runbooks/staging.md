@@ -195,8 +195,10 @@ refuses `NODE_ENV=production`; only the staging CronJob sets that confirmation.
 The `staging-reset-watchdog` CronJob runs at **:30 every hour**. It fails (and
 POSTs to `STAGING_ALERT_WEBHOOK_URL`, when configured) if the last failure is
 newer than the last success, if no success exists, or if the last success is
-older than 25 hours. There is no Alertmanager on this stage: the failed
-watchdog Job in `bkdash-staging` is the always-available signal.
+older than 25 hours. The failed watchdog Job in `bkdash-staging` is the
+always-available signal; set `STAGING_ALERT_WEBHOOK_URL` in `bkdash-infra` to
+push it (the opt-in Prometheus/Alertmanager stack is documented in
+`docs/runbooks/alerting.md`).
 
 Manual run:
 
@@ -266,11 +268,12 @@ the backup CronJob's output and deploy the previous digest set.
 - **One replica per service.** A node drain takes staging down for a minute;
   there are no PDBs or HPAs here, and that is deliberate (a one-pod budget
   documents a lie).
-- **No Alertmanager.** The reset watchdog Job and its optional webhook are the
-  alert path; Prometheus scrapes pods, not Jobs.
-- **No staging smoke in CI.** It needs the host, the accounts and the mailbox;
-  the CI check validates the render, the scripts and the migrations, not the
-  stage.
+- **Alerting.** The reset watchdog Job and its optional webhook are the
+  staging reset alert path. Prometheus alert rules and Alertmanager live in
+  `deploy/k8s/base/observability` (opt-in, `docs/runbooks/alerting.md`).
+- **Staging smoke in CI.** `.github/workflows/staging-smoke.yml` runs the same
+  walk nightly after the reset and on `workflow_dispatch` when the staging
+  repository secrets are set; without `STAGING_BASE_URL` it skips with a notice.
 - **The overlay's hostname is still a placeholder.** Until `host.yaml` names a
   real host, a render is valid but not deployable, and the CI manifests job is
   expected to fail on `staging.example.invalid` - by design.
