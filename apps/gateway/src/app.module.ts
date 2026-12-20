@@ -77,6 +77,10 @@ import {
 } from './http/idempotency-store.js';
 import { RedisIdempotencyStore } from './http/redis-idempotency.store.js';
 import { ReportsController } from './finance/reports.controller.js';
+import {
+  createGatewayRedisClient,
+  type GatewayRedisClient,
+} from './redis/gateway-redis.client.js';
 import { AccountsController } from './finance/accounts.controller.js';
 import { ExpensesController } from './finance/expenses.controller.js';
 import { ExpenseCategoriesController } from './finance/expense-categories.controller.js';
@@ -95,6 +99,7 @@ import {
   EXCHANGE_RATES,
   GATEWAY_ACCESS_TOKEN_TTL,
   GATEWAY_RABBIT_URL,
+  GATEWAY_REDIS_CLIENT,
   IDEMPOTENCY_STORE,
   OTP_RESEND_INTERVAL,
   RATE_DEVIATION_WARN_PERCENT,
@@ -150,6 +155,11 @@ export class AppModule implements NestModule {
 
     let throttlerStorage: ThrottlerStorage;
     let revocations: SessionRevocationStore;
+    // ONE shared Redis connection per gateway replica for all four
+    // non-blocking stores (throttler, revocations, report cache, idempotency
+    // replay): none of them issues a blocking command, so a connection per
+    // store only multiplied sockets and handshakes as replicas grew.
+    let sharedRedis: GatewayRedisClient | undefined;
     if (options.throttlerStorage || options.revocationStore) {
       // Explicit overrides (tests): both halves must come together — a
       // throttler without revocations would rate-limit against keys the
@@ -162,8 +172,12 @@ export class AppModule implements NestModule {
       throttlerStorage = options.throttlerStorage;
       revocations = options.revocationStore;
     } else if (redisUrl) {
-      throttlerStorage = new RedisThrottlerStorage({ url: redisUrl });
-      revocations = new RedisRevocationStore({ url: redisUrl });
+      sharedRedis = createGatewayRedisClient(redisUrl, options.logger);
+      throttlerStorage = new RedisThrottlerStorage({ client: sharedRedis });
+      revocations = new RedisRevocationStore(
+        { client: sharedRedis },
+        options.logger,
+      );
     } else {
       throw new Error(
         'AppModule.forRoot requires GATEWAY_REDIS_URL (production) or explicit ' +
@@ -179,8 +193,8 @@ export class AppModule implements NestModule {
     // bare local boot without Redis) is served from memory instead, exactly as
     // the throttler and revocation stores are.
     const reportCache: ReportCachePort =
-      options.throttlerStorage === undefined && redisUrl
-        ? new RedisReportCache({ url: redisUrl }, options.logger)
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisReportCache({ client: sharedRedis }, options.logger)
         : new MemoryReportCache();
 
     // The `Idempotency-Key` replay cache (P0.1): the SAME shared Redis the
@@ -189,13 +203,14 @@ export class AppModule implements NestModule {
     // because a per-replica cache would let a retry that lands on another
     // replica execute the mutation twice.
     const idempotencyStore: IdempotencyReplayStore =
-      options.throttlerStorage === undefined && redisUrl
-        ? new RedisIdempotencyStore({ url: redisUrl })
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisIdempotencyStore({ client: sharedRedis })
         : new MemoryIdempotencyStore();
 
     const providers: Provider[] = [
       { provide: JwtVerifier, useValue: new JwtVerifier(options.auth) },
-      // Registered for the shutdown hook (the Redis connections close).
+      // Registered for the shutdown hook (the owned Redis connections close;
+      // the shared client closes once through its own provider below).
       { provide: THROTTLER_STORAGE_INSTANCE, useValue: throttlerStorage },
       { provide: SESSION_REVOCATIONS, useValue: revocations },
       { provide: GATEWAY_RABBIT_URL, useValue: options.runtime.rabbitUrl },
@@ -224,6 +239,16 @@ export class AppModule implements NestModule {
       { provide: EXCHANGE_RATES, useValue: exchangeRates },
       { provide: REPORT_CACHE, useValue: reportCache },
       { provide: IDEMPOTENCY_STORE, useValue: idempotencyStore },
+      ...(sharedRedis === undefined
+        ? []
+        : [
+            {
+              provide: GATEWAY_REDIS_CLIENT,
+              useValue: {
+                onApplicationShutdown: (): void => sharedRedis?.disconnect(),
+              },
+            },
+          ]),
       // M5.9.2: the live dashboard, composed from the services that own it.
       DashboardService,
       {

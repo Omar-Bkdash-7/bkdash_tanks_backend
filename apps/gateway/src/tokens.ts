@@ -75,6 +75,12 @@ export const REPORT_CACHE = Symbol('bkdash.gateway.report-cache');
  */
 export const IDEMPOTENCY_STORE = Symbol('bkdash.gateway.idempotency-store');
 
+/**
+ * The ONE shared Redis connection of the gateway's non-blocking stores,
+ * registered for the shutdown hook (the stores do not close a shared client).
+ */
+export const GATEWAY_REDIS_CLIENT = Symbol('bkdash.gateway.redis-client');
+
 /** An optional `DomainRpcTransport` override (tests own the channel). */
 export const DOMAIN_RPC_TRANSPORT = Symbol(
   'bkdash.gateway.domain-rpc-transport',

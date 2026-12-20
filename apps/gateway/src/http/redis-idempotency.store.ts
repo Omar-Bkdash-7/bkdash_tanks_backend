@@ -1,9 +1,14 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import type {
   IdempotencyReplayRecord,
   IdempotencyReplayStore,
 } from './idempotency-store.js';
+import {
+  resolveGatewayRedis,
+  waitForRedisReady,
+  type GatewayRedisConnection,
+} from '../redis/gateway-redis.client.js';
 
 /**
  * The Redis-backed replay store of the gateway (P0.1 / ADR-088).
@@ -28,49 +33,30 @@ export class RedisIdempotencyStore
   implements IdempotencyReplayStore, OnApplicationShutdown
 {
   private readonly redis: Redis;
+  private readonly ownsClient: boolean;
 
-  constructor(options: { url: string }) {
-    this.redis = new Redis(options.url, {
-      // The guard is on the write path of every mutation; a dead Redis must
-      // not hang the request behind endless retries.
-      maxRetriesPerRequest: 2,
-      connectTimeout: 5_000,
-      // A command fired before the handshake must reject, not queue: the
-      // interceptor turns the error into a 503 instead of waiting forever.
-      enableOfflineQueue: false,
-    });
+  constructor(options: GatewayRedisConnection) {
+    const resolved = resolveGatewayRedis(options);
+    this.redis = resolved.redis;
+    this.ownsClient = resolved.owned;
   }
 
-  /** Closes the connection (app shutdown). */
+  /** Closes the connection (only when this store owns it). */
   close(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   onApplicationShutdown(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   /** Resolves once the connection is established (boot probe / int specs). */
   whenReady(): Promise<void> {
-    if (this.redis.status === 'ready') {
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve, reject) => {
-      const cleanup = (): void => {
-        this.redis.off('ready', onReady);
-        this.redis.off('error', onError);
-      };
-      const onReady = (): void => {
-        cleanup();
-        resolve();
-      };
-      const onError = (error: Error): void => {
-        cleanup();
-        reject(error);
-      };
-      this.redis.once('ready', onReady);
-      this.redis.once('error', onError);
-    });
+    return waitForRedisReady(this.redis);
   }
 
   async claim(

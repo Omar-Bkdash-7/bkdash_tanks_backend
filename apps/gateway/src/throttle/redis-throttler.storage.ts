@@ -1,6 +1,11 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import type { ThrottlerStorage } from '@nestjs/throttler';
+import {
+  resolveGatewayRedis,
+  waitForRedisReady,
+  type GatewayRedisConnection,
+} from '../redis/gateway-redis.client.js';
 
 /** The record shape the v6 storage contract returns (seconds for the times). */
 type ThrottlerStorageRecord = Awaited<
@@ -66,31 +71,30 @@ export class RedisThrottlerStorage
   implements ThrottlerStorage, OnApplicationShutdown
 {
   private readonly redis: Redis;
+  private readonly ownsClient: boolean;
 
-  constructor(options: { url: string }) {
-    this.redis = new Redis(options.url, {
-      // The throttler is on the hot path of every request; a dead Redis must
-      // not hang requests behind endless retries.
-      maxRetriesPerRequest: 2,
-      connectTimeout: 5_000,
-      // One off is fine: the consumer of this error is the guard, which
-      // surfaces it through the error envelope (a 500, not a hang).
-      enableOfflineQueue: false,
-    });
+  constructor(options: GatewayRedisConnection) {
+    const resolved = resolveGatewayRedis(options);
+    this.redis = resolved.redis;
+    this.ownsClient = resolved.owned;
     this.redis.defineCommand('gatewayThrottleHit', {
       numberOfKeys: 1,
       lua: HIT_SCRIPT,
     });
   }
 
-  /** Closes the connection (app shutdown). */
+  /** Closes the connection (only when this store owns it). */
   async close(): Promise<void> {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   /** Nest shutdown hook (the instance is a registered provider). */
   onApplicationShutdown(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   /**
@@ -100,25 +104,7 @@ export class RedisThrottlerStorage
    * wants a wrong URL to fail fast awaits this, and so do the int-specs.
    */
   whenReady(): Promise<void> {
-    if (this.redis.status === 'ready') {
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve, reject) => {
-      const cleanup = (): void => {
-        this.redis.off('ready', onReady);
-        this.redis.off('error', onError);
-      };
-      const onReady = (): void => {
-        cleanup();
-        resolve();
-      };
-      const onError = (error: Error): void => {
-        cleanup();
-        reject(error);
-      };
-      this.redis.once('ready', onReady);
-      this.redis.once('error', onError);
-    });
+    return waitForRedisReady(this.redis);
   }
 
   async increment(
