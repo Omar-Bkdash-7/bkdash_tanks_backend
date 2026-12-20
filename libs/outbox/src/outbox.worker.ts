@@ -393,6 +393,7 @@ export class OutboxWorker {
   private async runLoop(): Promise<void> {
     while (this.running) {
       this.wakeRequested = false;
+      const carriedRetryAt = this.nextRetryAt;
       let handled = 0;
       this.inFlight = this.drainOnce()
         .then((count) => {
@@ -405,6 +406,15 @@ export class OutboxWorker {
         });
       await this.inFlight;
       if (!this.running) break;
+
+      // A failed row's retry deadline can fall between two short safety polls.
+      // Carry it forward until it is reached so backoff never sleeps past it.
+      const nowMs = Date.now();
+      if (carriedRetryAt !== null && carriedRetryAt > nowMs) {
+        if (this.nextRetryAt === null || carriedRetryAt < this.nextRetryAt) {
+          this.nextRetryAt = carriedRetryAt;
+        }
+      }
 
       if (this.wakeRequested) {
         // A notification arrived while publishing: check for new rows

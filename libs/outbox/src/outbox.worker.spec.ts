@@ -792,6 +792,42 @@ describe('OutboxWorker loop', () => {
     expect(fake.publisher.publish).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps sleeping only until a failed row retry deadline while the safety poll backs off', async () => {
+    vi.useFakeTimers();
+    const db = makeFakeDb();
+    const t0 = Date.now();
+    // The row becomes due exactly when the failure schedules its retry (t+55).
+    db.setNow(t0 + 54);
+    db.rows.push(rows());
+    const fake = makePublisher();
+    fake.refuser.refusals = 1;
+    const worker = makeWorker(db, fake.publisher, {
+      wakeup: makeFakeWakeup().source,
+      pollIntervalMs: 10,
+      maxPollIntervalMs: 80,
+      backoffDelaysMs: [55],
+    });
+
+    try {
+      worker.start();
+      await vi.advanceTimersByTimeAsync(0); // t=0: first drain fails
+      expect(fake.publisher.publish).toHaveBeenCalledTimes(1);
+      expect(db.rows[0].attempts).toBe(1);
+
+      // Empty safety polls at t=10, 20 and 40 must not push the retry to t=80.
+      await vi.advanceTimersByTimeAsync(54);
+      expect(fake.publisher.publish).toHaveBeenCalledTimes(1);
+
+      db.setNow(t0 + 55);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.publisher.publish).toHaveBeenCalledTimes(2);
+      expect(db.rows[0].published_at).not.toBeNull();
+    } finally {
+      await worker.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('reports a failing wakeup start and still polls', async () => {
     const db = makeFakeDb();
     const onError = vi.fn();
