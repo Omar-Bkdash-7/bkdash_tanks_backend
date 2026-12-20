@@ -33,6 +33,11 @@ import { DomainRpcClient } from './domain/domain-rpc.client.js';
 import type { DomainRpcTransport } from './domain/domain-rpc.client.js';
 import { CategoriesController } from './inventory/categories.controller.js';
 import { ItemsController } from './inventory/items.controller.js';
+import {
+  MemoryItemListCache,
+  RedisItemListCache,
+  type ItemListCachePort,
+} from './inventory/item-list-cache.js';
 import { StockController } from './inventory/stock.controller.js';
 import { StockAdjustmentsController } from './inventory/stock-adjustments.controller.js';
 import { UnitsController } from './inventory/units.controller.js';
@@ -101,6 +106,7 @@ import {
   GATEWAY_RABBIT_URL,
   GATEWAY_REDIS_CLIENT,
   IDEMPOTENCY_STORE,
+  ITEM_LIST_CACHE,
   OTP_RESEND_INTERVAL,
   RATE_DEVIATION_WARN_PERCENT,
   REPORT_CACHE,
@@ -207,6 +213,14 @@ export class AppModule implements NestModule {
         ? new RedisIdempotencyStore({ client: sharedRedis })
         : new MemoryIdempotencyStore();
 
+    // The item list cache (M2.11): the SAME shared Redis so a write on one
+    // replica invalidates the list for every replica. A test boot without
+    // Redis gets the in-process cache (same TTL, same invalidation contract).
+    const itemListCache: ItemListCachePort =
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisItemListCache({ client: sharedRedis }, options.logger)
+        : new MemoryItemListCache();
+
     const providers: Provider[] = [
       { provide: JwtVerifier, useValue: new JwtVerifier(options.auth) },
       // Registered for the shutdown hook (the owned Redis connections close;
@@ -239,6 +253,7 @@ export class AppModule implements NestModule {
       { provide: EXCHANGE_RATES, useValue: exchangeRates },
       { provide: REPORT_CACHE, useValue: reportCache },
       { provide: IDEMPOTENCY_STORE, useValue: idempotencyStore },
+      { provide: ITEM_LIST_CACHE, useValue: itemListCache },
       ...(sharedRedis === undefined
         ? []
         : [

@@ -46,12 +46,22 @@ The stock routes forward the token's permission claims in the message's
 neither adds nor strips them — one rule, in the service that owns the numbers.
 The e2e asserts the same balance row with and without the permission.
 
-**5. The item list carries a five-second in-process cache.**
-`TtlCache` keyed by the parsed query; every write route clears it. This is
-deliberately small: a distributed cache for a list would add a dependency and
-an invalidation problem the milestone does not need, and clearing on write
-means one process never serves its own stale row. The e2e proves both halves —
-two identical reads share an answer, and an update is visible immediately.
+**5. The item list carries a five-second shared cache.**
+`ITEM_LIST_CACHE` is keyed by the parsed query. In production it lives on the
+gateway's shared Redis connection (the same connection the throttler,
+revocations, report cache and idempotency store use) and is invalidated
+through a version key: every write route increments `items:list:version`, and
+entries are read and written under the current version, so one replica's write
+hides the list from ALL replicas at once. Old entries expire after the
+five-second TTL. The cache fails open: a Redis read error is a miss and a
+failed invalidation is logged without failing the write. Tests that boot
+without Redis use the in-process implementation behind the same port. The e2e
+proves both halves — two identical reads share an answer, and an update is
+visible immediately.
+
+A read that already passed the cache before a concurrent write can still store
+its older answer under the new version; the five-second TTL bounds that race,
+the same bound the in-process cache had for concurrent reads on one replica.
 
 **6. Permissions are the JWT claim, checked before the broker.**
 `inventory:read` for reads, `inventory:adjust` for item and adjustment writes,

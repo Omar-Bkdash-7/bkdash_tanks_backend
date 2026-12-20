@@ -45,10 +45,10 @@ import {
 } from '@bkdash/contracts';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
-import { DOMAIN_RPC } from '../tokens.js';
+import { DOMAIN_RPC, ITEM_LIST_CACHE } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
-import { TtlCache } from '../http/ttl-cache.js';
+import type { ItemListCachePort } from './item-list-cache.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
@@ -60,13 +60,16 @@ import { zodBodySchema } from '../http/api-schema.js';
  * the permission guard rejects before any broker call, and inventory records
  * the actor from the verified token (never a body field).
  *
- * The list carries SHORT-TTL cache (five seconds) because every screen reads
- * it and the catalogue changes rarely; every write clears it so this process
- * never serves a row it just changed. The cache key is the parsed query, so
- * two different filters can never share an answer.
+ * The list carries a SHORT-TTL cache (five seconds) because every screen
+ * reads it and the catalogue changes rarely. The cache lives behind the
+ * `ITEM_LIST_CACHE` port: shared Redis in production, so one replica's write
+ * invalidates the list for ALL replicas, and in-process memory in the e2e
+ * suites without Redis. The cache key is the parsed query, so two different
+ * filters can never share an answer.
  */
 
-const ITEM_LIST_TTL_MS = 5_000;
+const itemListPageSchema = itemsListResponseSchema.omit({ ok: true });
+type ItemListPage = z.infer<typeof itemListPageSchema>;
 
 const itemListQuerySchema = z
   .object({
@@ -138,14 +141,10 @@ const CREATE_ITEM_EXAMPLE = {
 @ApiBearerAuth('authAccessToken')
 @Controller('items')
 export class ItemsController {
-  private readonly cache = new TtlCache<{
-    items: ItemSnapshot[];
-    total: number;
-    limit: number;
-    offset: number;
-  }>(ITEM_LIST_TTL_MS);
-
-  constructor(@Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort) {}
+  constructor(
+    @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
+    @Inject(ITEM_LIST_CACHE) private readonly cache: ItemListCachePort,
+  ) {}
 
   @Get()
   @RequirePermissions('inventory:read')
@@ -190,9 +189,11 @@ export class ItemsController {
     @Query(new ZodValidationPipe(itemListQuerySchema)) query: ItemListQuery,
   ) {
     const key = JSON.stringify(query);
-    const cached = this.cache.get(key);
-    if (cached !== undefined) {
-      return cached;
+    const cached = await this.cache.get(key);
+    if (cached !== null) {
+      const parsed = parseItemListPage(cached);
+      if (parsed !== undefined) return parsed;
+      // A stale shape is a miss, never an error.
     }
     const response = await this.rpc.call<ItemsListResponse>({
       queue: INVENTORY_ITEMS_LIST_RPC,
@@ -203,13 +204,13 @@ export class ItemsController {
       } satisfies ItemsListMessage,
       response: itemsListResponseSchema,
     });
-    const page = {
+    const page: ItemListPage = {
       items: response.items,
       total: response.total,
       limit: response.limit,
       offset: response.offset,
     };
-    this.cache.set(key, page);
+    await this.cache.set(key, JSON.stringify(page));
     return page;
   }
 
@@ -236,7 +237,7 @@ export class ItemsController {
       payload: { ...body, actor: actorOf(claims) } satisfies ItemCreateMessage,
       response: itemCreateResponseSchema,
     });
-    this.cache.clear();
+    await this.cache.clear();
     if (!response.ok) {
       throwRefusal(response.reason);
     }
@@ -267,7 +268,7 @@ export class ItemsController {
       payload: { ...body, itemId, actor: actorOf(claims) },
       response: itemUpdateResponseSchema,
     });
-    this.cache.clear();
+    await this.cache.clear();
     if (!response.ok) {
       throwRefusal(response.reason);
     }
@@ -294,11 +295,21 @@ export class ItemsController {
       payload: { itemId, actor: actorOf(claims) },
       response: itemArchiveResponseSchema,
     });
-    this.cache.clear();
+    await this.cache.clear();
     if (!response.ok) {
       throwRefusal(response.reason);
     }
     return { item: response.item };
+  }
+}
+
+/** Parses a cached page; a corrupt or stale value is a miss. */
+function parseItemListPage(cached: string): ItemListPage | undefined {
+  try {
+    const parsed = itemListPageSchema.safeParse(JSON.parse(cached));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
   }
 }
 
