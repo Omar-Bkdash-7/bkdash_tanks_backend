@@ -381,7 +381,6 @@ export class OrderService {
             orderId: updated.id,
             customerId: updated.customerId,
             ...(customer.userId === null ? {} : { userId: customer.userId }),
-            orderNo: updated.orderNo,
             lines: updated.lines.map((line) => ({
               lineId: line.id,
               itemId: line.itemId,
@@ -473,7 +472,6 @@ export class OrderService {
               ...(customer?.userId
                 ? { userId: customer.userId }
                 : {}),
-              orderNo: updated.orderNo,
             },
           }),
           { aggregateType: 'SalesOrder', aggregateId: updated.id },

@@ -1,10 +1,10 @@
 import type { Locale } from '../mail/templates.js';
 
 /**
- * The push templates of P0.7. Push payloads stay deliberately small and
- * PII-free: an order number is safe to show on a lock screen, a customer's
- * name, phone, address or e-mail is not. Deep-link ids travel in `data`, not
- * in the visible text.
+ * The push templates of P0.7. Push payloads stay deliberately small and carry
+ * no customer-linked data: no order number, order total, customer name, phone,
+ * address or e-mail (docs/design/11-notification.md rule 6). Deep-link ids
+ * travel in `data`, not in the visible text.
  */
 export const PUSH_TEMPLATE_NAMES = [
   'CUSTOMER_APPROVED',
@@ -36,17 +36,15 @@ const TEMPLATES: Record<PushTemplateName, PushTemplate> = {
   ORDER_REQUESTED: {
     title: { ar: 'طلب جديد', en: 'New order' },
     body: {
-      ar: (params) => `وصل طلب جديد رقم ${String(params['orderNo'])}.`,
-      en: (params) => `New order ${String(params['orderNo'])} needs review.`,
+      ar: () => 'وصل طلب جديد يحتاج إلى مراجعة.',
+      en: () => 'A new order needs review.',
     },
   },
   ORDER_STATUS_CHANGED: {
     title: { ar: 'تحديث حالة الطلب', en: 'Order status updated' },
     body: {
-      ar: (params) =>
-        `طلبك ${String(params['orderNo'])} أصبح الآن ${String(params['status'])}.`,
-      en: (params) =>
-        `Your order ${String(params['orderNo'])} is now ${String(params['status'])}.`,
+      ar: (params) => `حالة طلبك أصبحت الآن ${String(params['status'])}.`,
+      en: (params) => `Your order status is now ${String(params['status'])}.`,
     },
   },
   INVOICE_REJECTED: {
@@ -74,14 +72,8 @@ function validatedParams(
   template: PushTemplateName,
   params: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (template === 'ORDER_REQUESTED') {
-    return { orderNo: requireString(template, params, 'orderNo') };
-  }
   if (template === 'ORDER_STATUS_CHANGED') {
-    return {
-      orderNo: requireString(template, params, 'orderNo'),
-      status: requireString(template, params, 'status'),
-    };
+    return { status: requireString(template, params, 'status') };
   }
   return {};
 }

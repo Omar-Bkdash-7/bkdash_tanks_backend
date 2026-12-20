@@ -104,7 +104,7 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
     ]);
   });
 
-  it('order requested alerts each staff recipient by email and push without PII', async () => {
+  it('order requested alerts staff by email and push without order data', async () => {
     const { consumer, emails, pushes } = makeConsumer();
     await handle(
       consumer,
@@ -124,9 +124,11 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
     expect(pushes[0]).toMatchObject({
       template: 'ORDER_REQUESTED',
       userId: STAFF_USER_ID,
-      params: { orderNo: 'SO-2026-000001' },
+      params: {},
       data: { type: 'ORDER_REQUESTED', orderId: ORDER_ID },
     });
+    expect(JSON.stringify(pushes[0])).not.toContain('SO-2026-000001');
+    expect(JSON.stringify(pushes[0])).not.toContain('100.00');
     expect(JSON.stringify(pushes[0])).not.toContain('Al Noor');
     expect(JSON.stringify(pushes[0])).not.toContain('@');
   });
@@ -139,7 +141,6 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
         orderId: ORDER_ID,
         customerId: '0190f0aa-0000-7000-8000-0000000000f1',
         userId: USER_ID,
-        orderNo: 'SO-2026-000001',
         lines: [{ lineId: ITEM_ID, itemId: ITEM_ID, quantity: '1' }],
       }),
     );
@@ -148,7 +149,6 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
       envelope('sales.order.cancelled.v1', {
         orderId: ORDER_ID,
         userId: USER_ID,
-        orderNo: 'SO-2026-000001',
         reason: null,
       }),
     );
@@ -157,10 +157,9 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
       'CONFIRMED',
       'CANCELLED',
     ]);
-    expect(pushes[0]?.params).toEqual({
-      orderNo: 'SO-2026-000001',
-      status: 'CONFIRMED',
-    });
+    expect(pushes[0]?.params).toEqual({ status: 'CONFIRMED' });
+    expect(pushes[1]?.params).toEqual({ status: 'CANCELLED' });
+    expect(JSON.stringify(pushes)).not.toContain('SO-2026-000001');
   });
 
   it('an order event without userId sends no push (additive contract)', async () => {

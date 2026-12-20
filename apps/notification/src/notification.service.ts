@@ -219,7 +219,7 @@ export class NotificationService {
     template: PushTemplateName;
     userId: string;
     params?: Record<string, unknown>;
-    /** Deep-link metadata (ids/type only); PII is rejected here. */
+    /** Deep-link metadata (ids/type only); customer-linked data is rejected. */
     data: Record<string, string>;
     sourceEventId?: string;
     correlationId?: string;
@@ -343,8 +343,10 @@ export class NotificationService {
   }
 }
 
-/** Keys whose values would put customer PII into an OS push payload. */
-const PII_KEYS = new Set([
+/** Keys whose values would put customer PII or customer-linked order data
+ * into an OS push payload (docs/design/11-notification.md rule 6). */
+const CUSTOMER_DATA_KEYS = new Set([
+  'customerId',
   'customerName',
   'name',
   'fullName',
@@ -355,6 +357,12 @@ const PII_KEYS = new Set([
   'deliveryContactName',
   'deliveryContactPhone',
   'contactName',
+  'orderNo',
+  'orderNumber',
+  'total',
+  'orderTotal',
+  'subtotal',
+  'currency',
   'token',
 ]);
 
@@ -363,9 +371,9 @@ function assertNoPii(
   record: Record<string, unknown>,
 ): void {
   for (const key of Object.keys(record)) {
-    if (PII_KEYS.has(key)) {
+    if (CUSTOMER_DATA_KEYS.has(key)) {
       throw new Error(
-        `notification push ${label} must not contain PII field "${key}" (P0.7)`,
+        `notification push ${label} must not contain customer-linked field "${key}" (P0.7)`,
       );
     }
   }

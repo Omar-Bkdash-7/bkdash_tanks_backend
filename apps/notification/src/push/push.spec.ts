@@ -212,7 +212,7 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     expect(JSON.stringify(logger.lines)).not.toContain('fcm-token-secret-a');
   });
 
-  it('puts no PII in an order push payload (only the order number and id)', async () => {
+  it('puts no customer-linked data in an order push payload (only id and type)', async () => {
     const { db } = makeDb([
       {
         id: DEVICE_A,
@@ -228,7 +228,7 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     await service.deliverPush({
       template: 'ORDER_REQUESTED',
       userId: USER_ID,
-      params: { orderNo: 'SO-2026-000001' },
+      params: {},
       data: {
         type: 'ORDER_REQUESTED',
         orderId: '0190f0aa-0000-7000-8000-0000000000e1',
@@ -237,7 +237,8 @@ describe('NotificationService push (P0.7, fake provider)', () => {
 
     const push = sender.calls[0]!;
     expect(push.title).toBe('New order');
-    expect(push.body).toContain('SO-2026-000001');
+    expect(push.body).toBe('A new order needs review.');
+    expect(JSON.stringify(push)).not.toContain('SO-2026-000001');
     expect(JSON.stringify(push)).not.toContain('Al Noor');
     expect(JSON.stringify(push)).not.toContain('@');
     expect(push.data).toEqual({
@@ -246,7 +247,7 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     });
   });
 
-  it('rejects PII fields in params or data before any provider call', async () => {
+  it('rejects customer-linked fields in params or data before any provider call', async () => {
     const { db, rows } = makeDb([
       {
         id: DEVICE_A,
@@ -259,21 +260,28 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     const sender = makeSender();
     const service = new NotificationService(db, mailer, makeLogger(), sender);
 
-    await expect(
-      service.deliverPush({
-        template: 'ORDER_REQUESTED',
-        userId: USER_ID,
-        params: { orderNo: 'SO-1', customerName: 'Al Noor' },
-        data: { type: 'ORDER_REQUESTED' },
-      }),
-    ).rejects.toThrow(/must not contain PII/);
+    for (const params of [
+      { orderNo: 'SO-1' },
+      { total: '100.00' },
+      { currency: 'USD' },
+      { customerName: 'Al Noor' },
+    ]) {
+      await expect(
+        service.deliverPush({
+          template: 'ORDER_REQUESTED',
+          userId: USER_ID,
+          params,
+          data: { type: 'ORDER_REQUESTED' },
+        }),
+      ).rejects.toThrow(/must not contain customer-linked field/);
+    }
     await expect(
       service.deliverPush({
         template: 'CUSTOMER_APPROVED',
         userId: USER_ID,
         data: { type: 'CUSTOMER_APPROVED', email: 'customer@example.com' },
       }),
-    ).rejects.toThrow(/must not contain PII/);
+    ).rejects.toThrow(/must not contain customer-linked field/);
 
     expect(sender.calls).toHaveLength(0);
     expect(rows.size).toBe(0);
@@ -364,25 +372,23 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     ]);
   });
 
-  it('renders the status and invoice templates in both locales', () => {
-    expect(
-      renderPush('ORDER_STATUS_CHANGED', 'en', {
-        orderNo: 'SO-1',
-        status: 'CONFIRMED',
-      }),
-    ).toEqual({
-      title: 'Order status updated',
-      body: 'Your order SO-1 is now CONFIRMED.',
+  it('renders the order, status and invoice templates without customer data', () => {
+    expect(renderPush('ORDER_REQUESTED', 'en', {})).toEqual({
+      title: 'New order',
+      body: 'A new order needs review.',
     });
     expect(
-      renderPush('ORDER_STATUS_CHANGED', 'ar', {
-        orderNo: 'SO-1',
-        status: 'CANCELLED',
-      }).body,
-    ).toContain('SO-1');
+      renderPush('ORDER_STATUS_CHANGED', 'en', { status: 'CONFIRMED' }),
+    ).toEqual({
+      title: 'Order status updated',
+      body: 'Your order status is now CONFIRMED.',
+    });
+    expect(
+      renderPush('ORDER_STATUS_CHANGED', 'ar', { status: 'CANCELLED' }).body,
+    ).toContain('CANCELLED');
     expect(renderPush('INVOICE_REJECTED', 'en').title).toBe('Invoice rejected');
-    expect(() =>
-      renderPush('ORDER_REQUESTED', 'en', {}),
-    ).toThrow(/requires/);
+    expect(() => renderPush('ORDER_STATUS_CHANGED', 'en', {})).toThrow(
+      /requires/,
+    );
   });
 });

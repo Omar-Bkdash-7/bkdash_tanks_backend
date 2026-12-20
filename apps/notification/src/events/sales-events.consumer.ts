@@ -39,8 +39,8 @@ export const ORDER_ALERT_PERMISSION = 'sales:write';
  * - `inventory.movements-rejected.v1` for a `SALES_INVOICE` (P0.7): staff
  *   holding `sales:write` learn an invoice could not be posted.
  *
- * Push payloads carry ids/types and an order number only; customer name,
- * e-mail and phone never leave the e-mail channel. The row is recorded before
+ * Push payloads carry ids, types and order status only; no order number,
+ * total or customer details leave the e-mail channel. The row is recorded before
  * SMTP/FCM and deduplicated on (source event, template, address) in
  * `notifications`, so a redelivery after a crash is one send per recipient.
  * E-mail failures throw and ride the EventConsumer retry backoff; push is
@@ -117,8 +117,8 @@ export class SalesEventsConsumer extends EventConsumer {
         await this.notifications.deliverPush({
           template: 'ORDER_REQUESTED',
           userId: recipient.userId,
-          // customerName/total are PII/financial detail: not in the push.
-          params: { orderNo: data.orderNo },
+          // No order number, total or customer data in the push.
+          params: {},
           data: { type: 'ORDER_REQUESTED', orderId: data.orderId },
           sourceEventId: envelope.id,
           correlationId: envelope.correlationId,
@@ -135,10 +135,7 @@ export class SalesEventsConsumer extends EventConsumer {
       await this.notifications.deliverPush({
         template: 'ORDER_STATUS_CHANGED',
         userId: data.userId,
-        params: {
-          orderNo: data.orderNo ?? data.orderId,
-          status: 'CONFIRMED',
-        },
+        params: { status: 'CONFIRMED' },
         data: {
           type: 'ORDER_STATUS_CHANGED',
           orderId: data.orderId,
@@ -158,10 +155,7 @@ export class SalesEventsConsumer extends EventConsumer {
       await this.notifications.deliverPush({
         template: 'ORDER_STATUS_CHANGED',
         userId: data.userId,
-        params: {
-          orderNo: data.orderNo ?? data.orderId,
-          status: 'CANCELLED',
-        },
+        params: { status: 'CANCELLED' },
         data: {
           type: 'ORDER_STATUS_CHANGED',
           orderId: data.orderId,
