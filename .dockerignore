@@ -12,7 +12,8 @@ dist
 build
 coverage
 
-# Local configuration and documentation
+# Local configuration and documentation — Firebase service-account keys live in
+# secrets/ and must never enter the build context.
 .env
 .env.*
 secrets

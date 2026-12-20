@@ -120,8 +120,8 @@ There are two local paths. Choose one:
    
    # (Repeat for procurement, production, sales, hr, finance, notification)
    
-   # Terminal N: Gateway (last, depends on auth)
-   cd apps/gateway && npm run start:dev
+   # Terminal N: Gateway (last, depends on auth; run from the repo root)
+   npm run dev
    ```
    
    The gateway listens on `http://localhost:3000` by default. If another service is already using port 3000, set `PORT=3001` before starting the gateway.

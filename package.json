@@ -9,9 +9,10 @@
   "scripts": {
     "build": "nest build bkdash && nest build common && nest build testing && nest build contracts && nest build messaging && nest build outbox && nest build money && nest build idempotency && nest build firebase",
     "deploy": "nest deploy",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\" \"scripts/**/*.mjs\"",
+    "dev": "nest start gateway --watch --env-file .env",
     "start": "nest start",
-    "start:dev": "nest start --watch",
+    "start:dev": "nest start --watch --env-file .env",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "oxlint apps libs",
