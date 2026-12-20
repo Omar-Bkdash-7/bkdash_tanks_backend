@@ -73,6 +73,7 @@ describe('customer statements, aging and opening balances (integration)', () => 
       | 'INVOICE_CANCEL';
     businessDate: string;
     key: string;
+    occurredAt?: string;
   }): Promise<void> {
     const fxRate = input.fxRate ?? '1';
     await prisma.customerLedgerEntry.create({
@@ -85,6 +86,9 @@ describe('customer statements, aging and opening balances (integration)', () => 
         entryType: input.entryType,
         sourceType: 'Test',
         businessDate: new Date(`${input.businessDate}T00:00:00Z`),
+        ...(input.occurredAt === undefined
+          ? {}
+          : { occurredAt: new Date(input.occurredAt) }),
         idempotencyKey: input.key,
       },
     });
@@ -280,6 +284,70 @@ describe('customer statements, aging and opening balances (integration)', () => 
         format: 'JSON',
       }),
     ).toEqual({ ok: false, reason: 'invalid_currency' });
+  });
+
+  it('pages the statement by keyset and keeps the running balance', async () => {
+    const customer = await newCustomer('C-0011', 'Paged Customer');
+    const entries = [
+      { amount: '100', date: '2026-03-01', at: '2026-03-01T08:00:00.000Z' },
+      { amount: '200', date: '2026-03-01', at: '2026-03-01T08:00:00.000Z' },
+      { amount: '-50', date: '2026-03-02', at: '2026-03-02T09:00:00.000Z' },
+      { amount: '75', date: '2026-03-03', at: '2026-03-03T10:00:00.000Z' },
+      { amount: '-25', date: '2026-03-04', at: '2026-03-04T11:00:00.000Z' },
+    ];
+    for (const [index, row] of entries.entries()) {
+      await entry({
+        customerId: customer,
+        currency: 'SYP',
+        amount: row.amount,
+        entryType: 'INVOICE',
+        businessDate: row.date,
+        occurredAt: row.at,
+        key: `P${index}`,
+      });
+    }
+
+    const collected: string[] = [];
+    const pages: Array<{ opening: string; closing: string }> = [];
+    let cursor: string | undefined;
+    let guard = 0;
+    do {
+      const page = await reports.statement({
+        customerId: customer,
+        currency: 'SYP',
+        format: 'JSON',
+        limit: 2,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      expect(page.ok).toBe(true);
+      if (!page.ok) return;
+      collected.push(...page.entries.map((row) => row.entryId));
+      pages.push({ opening: page.openingBalance, closing: page.closingBalance });
+      cursor = page.nextCursor ?? undefined;
+      guard += 1;
+    } while (cursor !== undefined && guard < 10);
+
+    expect(collected).toHaveLength(entries.length);
+    expect(new Set(collected).size).toBe(entries.length);
+    expect(pages).toEqual([
+      { opening: '0', closing: '300' },
+      { opening: '300', closing: '325' },
+      { opening: '325', closing: '300' },
+    ]);
+
+    const csv = await reports.statement({
+      customerId: customer,
+      currency: 'SYP',
+      format: 'CSV',
+      limit: 2,
+    });
+    expect(csv.ok).toBe(true);
+    if (!csv.ok) return;
+    expect(csv.entries).toHaveLength(2);
+    expect(csv.nextCursor).not.toBeNull();
+    const lines = csv.csv?.trimEnd().split('\n') ?? [];
+    expect(lines).toHaveLength(entries.length + 1);
+    expect(lines.at(-1)?.endsWith(',-25,SYP,300')).toBe(true);
   });
 
   it('buckets what invoices still owe by how late it is', async () => {

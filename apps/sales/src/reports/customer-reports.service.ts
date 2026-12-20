@@ -10,10 +10,21 @@ import type {
   SalesStatementMessage,
   SalesStatementResponse,
 } from '@bkdash/contracts';
+import {
+  decodeStatementCursor,
+  encodeStatementCursor,
+} from '@bkdash/contracts';
 import { currencyOf, decimalOf, getMoneyConfiguration } from '@bkdash/money';
+import type { Prisma } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+
+/** Default entries per statement page; the contract caps the limit at 500. */
+const STATEMENT_DEFAULT_LIMIT = 200;
+
+/** Rows read per keyset batch (CSV export and the aging scan). */
+const BATCH_SIZE = 500;
 
 function isoDate(value: Date): string {
   return value.toISOString().slice(0, 10);
@@ -79,36 +90,157 @@ function csvField(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
+interface StatementCursor {
+  businessDate: Date;
+  occurredAt: Date;
+  id: string;
+}
+
+/** Rows strictly after the cursor in `(businessDate, occurredAt, id)` order. */
+function statementAfter(cursor: StatementCursor): Prisma.CustomerLedgerEntryWhereInput {
+  return {
+    OR: [
+      { businessDate: { gt: cursor.businessDate } },
+      {
+        businessDate: cursor.businessDate,
+        occurredAt: { gt: cursor.occurredAt },
+      },
+      {
+        businessDate: cursor.businessDate,
+        occurredAt: cursor.occurredAt,
+        id: { gt: cursor.id },
+      },
+    ],
+  };
+}
+
+/** Rows up to and including the cursor: the balance carried into the next page. */
+function statementUpTo(cursor: StatementCursor): Prisma.CustomerLedgerEntryWhereInput {
+  return {
+    OR: [
+      { businessDate: { lt: cursor.businessDate } },
+      {
+        businessDate: cursor.businessDate,
+        occurredAt: { lt: cursor.occurredAt },
+      },
+      {
+        businessDate: cursor.businessDate,
+        occurredAt: cursor.occurredAt,
+        id: { lte: cursor.id },
+      },
+    ],
+  };
+}
+
+const STATEMENT_ORDER: Prisma.CustomerLedgerEntryOrderByWithRelationInput[] = [
+  { businessDate: 'asc' },
+  { occurredAt: 'asc' },
+  { id: 'asc' },
+];
+
+const AGING_INVOICE_SELECT = {
+  id: true,
+  invoiceNo: true,
+  customerId: true,
+  currency: true,
+  invoiceDate: true,
+  dueDate: true,
+  total: true,
+  paidAmount: true,
+} as const satisfies Prisma.InvoiceSelect;
+
+type AgingInvoice = Prisma.InvoiceGetPayload<{
+  select: typeof AGING_INVOICE_SELECT;
+}>;
+
 /**
  * The statement as a spreadsheet, with a running balance so a row can be read
  * on its own: `businessDate,entryType,sourceType,sourceId,amount,currency,balance`.
  * The balance starts at the statement's opening balance and follows the same
- * order the entries are reported in.
+ * order the entries are reported in. Rows are read in bounded keyset batches
+ * and yielded as chunks, so the ledger is never loaded in one query.
  */
-function statementCsv(
-  statement: Extract<SalesStatementResponse, { ok: true }>,
-): string {
-  const lines = [
-    'businessDate,entryType,sourceType,sourceId,amount,currency,balance',
-  ];
-  let running = decimalOf(statement.openingBalance);
-  for (const entry of statement.entries) {
-    running = running.plus(decimalOf(entry.amount));
-    lines.push(
-      [
-        entry.businessDate,
-        entry.entryType,
-        entry.sourceType,
-        entry.sourceId ?? '',
-        entry.amount,
-        statement.currency,
+async function* statementCsvChunks(
+  prisma: PrismaService,
+  message: SalesStatementMessage,
+  opening: ReturnType<typeof decimalOf>,
+  window: Prisma.DateTimeFilter,
+  startCursor: StatementCursor | null,
+): AsyncGenerator<string> {
+  yield 'businessDate,entryType,sourceType,sourceId,amount,currency,balance\n';
+  let running = opening;
+  let cursor = startCursor;
+  for (;;) {
+    const and: Prisma.CustomerLedgerEntryWhereInput[] = [];
+    if (Object.keys(window).length > 0) and.push({ businessDate: window });
+    if (cursor !== null) and.push(statementAfter(cursor));
+    const rows = await prisma.customerLedgerEntry.findMany({
+      where: {
+        customerId: message.customerId,
+        currency: message.currency,
+        ...(and.length === 0 ? {} : { AND: and }),
+      },
+      orderBy: STATEMENT_ORDER,
+      take: BATCH_SIZE,
+      select: {
+        id: true,
+        entryType: true,
+        amount: true,
+        sourceType: true,
+        sourceId: true,
+        businessDate: true,
+        occurredAt: true,
+      },
+    });
+    if (rows.length === 0) return;
+    let chunk = '';
+    for (const row of rows) {
+      running = running.plus(decimalOf(row.amount));
+      chunk += `${[
+        isoDate(row.businessDate),
+        row.entryType,
+        row.sourceType,
+        row.sourceId ?? '',
+        row.amount.toString(),
+        message.currency,
         running.toString(),
       ]
         .map(csvField)
-        .join(','),
-    );
+        .join(',')}\n`;
+    }
+    yield chunk;
+    if (rows.length < BATCH_SIZE) return;
+    const last = rows[rows.length - 1];
+    if (last === undefined) return;
+    cursor = {
+      businessDate: last.businessDate,
+      occurredAt: last.occurredAt,
+      id: last.id,
+    };
   }
-  return `${lines.join('\n')}\n`;
+}
+
+/** Rows strictly after the aging cursor: dueDate (nulls last), invoiceDate, id. */
+function invoiceAfter(cursor: {
+  dueDate: Date | null;
+  invoiceDate: Date;
+  id: string;
+}): Prisma.InvoiceWhereInput {
+  const tieBreak: Prisma.InvoiceWhereInput[] = [
+    { invoiceDate: { gt: cursor.invoiceDate } },
+    { invoiceDate: cursor.invoiceDate, id: { gt: cursor.id } },
+  ];
+  if (cursor.dueDate === null) {
+    return { dueDate: null, OR: tieBreak };
+  }
+  return {
+    OR: [
+      { dueDate: { gt: cursor.dueDate } },
+      { dueDate: cursor.dueDate, OR: tieBreak },
+      // Rows without a due date sort after every dated one.
+      { dueDate: null },
+    ],
+  };
 }
 
 /**
@@ -152,22 +284,61 @@ export class CustomerReportsService {
     const from =
       message.from === undefined ? undefined : businessDateOf(message.from);
     const to = message.to === undefined ? undefined : businessDateOf(message.to);
-    const window = {
+    const window: Prisma.DateTimeFilter = {
       ...(from === undefined ? {} : { gte: from }),
       ...(to === undefined ? {} : { lte: to }),
     };
+
+    const decodedCursor =
+      message.cursor === undefined
+        ? null
+        : decodeStatementCursor(message.cursor);
+    const cursor: StatementCursor | null =
+      decodedCursor === null
+        ? null
+        : {
+            businessDate: businessDateOf(decodedCursor.businessDate),
+            occurredAt: new Date(decodedCursor.occurredAt),
+            id: decodedCursor.id,
+          };
+    const limit = message.limit ?? STATEMENT_DEFAULT_LIMIT;
+
+    const and: Prisma.CustomerLedgerEntryWhereInput[] = [];
+    if (Object.keys(window).length > 0) and.push({ businessDate: window });
+    if (cursor !== null) and.push(statementAfter(cursor));
 
     const rows = await this.prisma.customerLedgerEntry.findMany({
       where: {
         customerId: message.customerId,
         currency: message.currency,
-        ...(Object.keys(window).length === 0 ? {} : { businessDate: window }),
+        ...(and.length === 0 ? {} : { AND: and }),
       },
-      orderBy: [{ businessDate: 'asc' }, { occurredAt: 'asc' }, { id: 'asc' }],
+      orderBy: STATEMENT_ORDER,
+      take: limit + 1,
     });
+    const pageRows = rows.slice(0, limit);
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor =
+      rows.length > limit && lastRow !== undefined
+        ? encodeStatementCursor({
+            businessDate: isoDate(lastRow.businessDate),
+            occurredAt: lastRow.occurredAt.toISOString(),
+            entryId: lastRow.id,
+          })
+        : null;
 
     let opening = decimalOf(0);
-    if (from !== undefined) {
+    if (cursor !== null) {
+      const before = await this.prisma.customerLedgerEntry.aggregate({
+        where: {
+          customerId: message.customerId,
+          currency: message.currency,
+          ...statementUpTo(cursor),
+        },
+        _sum: { amount: true },
+      });
+      opening = decimalOf(before._sum.amount ?? 0);
+    } else if (from !== undefined) {
       const before = await this.prisma.customerLedgerEntry.aggregate({
         where: {
           customerId: message.customerId,
@@ -179,7 +350,7 @@ export class CustomerReportsService {
       opening = decimalOf(before._sum.amount ?? 0);
     }
 
-    const entries = rows.map(toEntry);
+    const entries = pageRows.map(toEntry);
     const closing = entries.reduce(
       (sum, entry) => sum.plus(decimalOf(entry.amount)),
       opening,
@@ -195,68 +366,93 @@ export class CustomerReportsService {
       closingBalance: closing.toString(),
       format: message.format,
       csv: null,
+      nextCursor,
     };
-    return message.format === 'CSV'
-      ? { ...statement, csv: statementCsv(statement) }
-      : statement;
+    if (message.format !== 'CSV') {
+      return statement;
+    }
+
+    let csv = '';
+    for await (const chunk of statementCsvChunks(
+      this.prisma,
+      message,
+      opening,
+      window,
+      cursor,
+    )) {
+      csv += chunk;
+    }
+    return { ...statement, csv };
   }
 
   async aging(message: SalesAgingMessage): Promise<SalesAgingResponse> {
     const asOf = message.asOf ?? todayIso();
     const asOfDate = businessDateOf(asOf);
 
-    const invoices = await this.prisma.invoice.findMany({
-      where: {
-        status: 'CONFIRMED',
-        paymentStatus: { not: 'PAID' },
-        ...(message.customerId === undefined
-          ? {}
-          : { customerId: message.customerId }),
-        ...(message.currency === undefined
-          ? {}
-          : { currency: message.currency }),
-      },
-      orderBy: [
-        { dueDate: { sort: 'asc', nulls: 'last' } },
-        { invoiceDate: 'asc' },
-      ],
-      select: {
-        id: true,
-        invoiceNo: true,
-        customerId: true,
-        currency: true,
-        invoiceDate: true,
-        dueDate: true,
-        total: true,
-        paidAmount: true,
-      },
-    });
-
+    const baseWhere: Prisma.InvoiceWhereInput = {
+      status: 'CONFIRMED',
+      paymentStatus: { not: 'PAID' },
+      ...(message.customerId === undefined
+        ? {}
+        : { customerId: message.customerId }),
+      ...(message.currency === undefined
+        ? {}
+        : { currency: message.currency }),
+    };
     const rows: SalesOpenInvoiceRow[] = [];
-    for (const invoice of invoices) {
-      const outstanding = decimalOf(invoice.total).minus(
-        decimalOf(invoice.paidAmount),
-      );
-      if (!outstanding.gt(0)) {
-        continue;
-      }
-      const due = invoice.dueDate ?? invoice.invoiceDate;
-      const daysOverdue = Math.floor(
-        (asOfDate.getTime() - due.getTime()) / DAY_MS,
-      );
-      rows.push({
-        invoiceId: invoice.id,
-        invoiceNo: invoice.invoiceNo,
-        customerId: invoice.customerId,
-        currency: invoice.currency,
-        invoiceDate: isoDate(invoice.invoiceDate),
-        dueDate: invoice.dueDate === null ? null : isoDate(invoice.dueDate),
-        total: invoice.total.toString(),
-        paidAmount: invoice.paidAmount.toString(),
-        outstanding: outstanding.toString(),
-        daysOverdue,
-        bucket: bucketOf(daysOverdue),
+    let invoiceCursor: {
+      dueDate: Date | null;
+      invoiceDate: Date;
+      id: string;
+    } | null = null;
+    for (;;) {
+      const invoices: AgingInvoice[] = await this.prisma.invoice.findMany({
+        where:
+          invoiceCursor === null
+            ? baseWhere
+            : { AND: [baseWhere, invoiceAfter(invoiceCursor)] },
+        orderBy: [
+          { dueDate: { sort: 'asc', nulls: 'last' } },
+          { invoiceDate: 'asc' },
+          { id: 'asc' },
+        ],
+        take: BATCH_SIZE,
+        select: AGING_INVOICE_SELECT,
       });
+      if (invoices.length === 0) break;
+      for (const invoice of invoices) {
+        const outstanding = decimalOf(invoice.total).minus(
+          decimalOf(invoice.paidAmount),
+        );
+        if (!outstanding.gt(0)) {
+          continue;
+        }
+        const due = invoice.dueDate ?? invoice.invoiceDate;
+        const daysOverdue = Math.floor(
+          (asOfDate.getTime() - due.getTime()) / DAY_MS,
+        );
+        rows.push({
+          invoiceId: invoice.id,
+          invoiceNo: invoice.invoiceNo,
+          customerId: invoice.customerId,
+          currency: invoice.currency,
+          invoiceDate: isoDate(invoice.invoiceDate),
+          dueDate: invoice.dueDate === null ? null : isoDate(invoice.dueDate),
+          total: invoice.total.toString(),
+          paidAmount: invoice.paidAmount.toString(),
+          outstanding: outstanding.toString(),
+          daysOverdue,
+          bucket: bucketOf(daysOverdue),
+        });
+      }
+      if (invoices.length < BATCH_SIZE) break;
+      const last = invoices[invoices.length - 1];
+      if (last === undefined) break;
+      invoiceCursor = {
+        dueDate: last.dueDate,
+        invoiceDate: last.invoiceDate,
+        id: last.id,
+      };
     }
 
     const totals = new Map<string, ReturnType<typeof decimalOf>>();

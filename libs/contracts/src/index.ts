@@ -1119,6 +1119,8 @@ export {
   parseSalesOpeningBalanceMessage,
   parseSalesReconcileMessage,
   parseSalesStatementMessage,
+  encodeStatementCursor,
+  decodeStatementCursor,
   type SalesPartyEntryType,
   type SalesStatementEntry,
   type SalesStatementFormat,
