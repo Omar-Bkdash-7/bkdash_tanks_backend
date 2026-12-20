@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EventEnvelope } from '@bkdash/contracts';
-import type { RawSqlClient, RawSqlTransactionalClient } from './client.js';
+import type { RawSqlClient } from './client.js';
 import {
+  DEFAULT_CLAIM_LEASE_MS,
   OutboxWorker,
   type OutboxPublisher,
   type OutboxWorkerOptions,
@@ -20,72 +21,106 @@ interface RowState {
   last_error: string | null;
 }
 
-/** Interactive raw-SQL client double over an in-memory outbox table. */
+function asTime(value: unknown): number {
+  return value instanceof Date
+    ? value.getTime()
+    : new Date(String(value)).getTime();
+}
+
+/** Raw-SQL client double over an in-memory outbox table. */
 function makeFakeDb() {
   const rows: RowState[] = [];
-  const selects: { query: string; values: unknown[] }[] = [];
+  const claims: { query: string; values: unknown[] }[] = [];
   const updates: { query: string; values: unknown[] }[] = [];
-  const txOptions: Array<{ maxWait?: number; timeout?: number }> = [];
-  let now: number = Date.parse('2026-11-02T09:00:00.000Z');
+  let now: number = Date.now();
 
-  function selectDue(query: string, values: unknown[]): RowState[] {
-    selects.push({ query, values });
+  function claimDue(query: string, values: unknown[]): Array<Record<string, unknown>> {
+    claims.push({ query, values });
     const batch = Number(values[0]);
-    return rows
+    const leaseUntil = asTime(values[1]);
+    const claimed = rows
       .filter((row) => row.published_at === null)
-      .filter((row) => row.next_attempt_at === null || row.next_attempt_at <= now)
+      .filter(
+        (row) => row.next_attempt_at === null || row.next_attempt_at <= now,
+      )
       .sort((a, b) => a.occurred_at.getTime() - b.occurred_at.getTime())
       .slice(0, batch);
-  }
-
-  function applyUpdate(query: string, values: unknown[]): void {
-    updates.push({ query, values });
-    const id = String(values[0]);
-    const row = rows.find((r) => r.id === id)!;
-    if (query.includes('published_at = now()')) {
-      row.published_at = now;
-      return;
+    for (const row of claimed) {
+      row.next_attempt_at = leaseUntil;
     }
-    // failure bookkeeping
-    row.attempts += 1;
-    row.next_attempt_at = (values[1] as Date).getTime();
-    row.last_error = String(values[2]);
+    return claimed.map((row) => ({
+      id: row.id,
+      type: row.type,
+      version: row.version,
+      payload: structuredClone(row.payload),
+      headers: structuredClone(row.headers),
+      occurred_at: row.occurred_at,
+      attempts: row.attempts,
+    }));
   }
 
-  const tx: RawSqlClient = {
-    $queryRawUnsafe: vi.fn(async (query: string, ...values: unknown[]) => {
-      if (query.includes('FROM outbox_events')) {
-        return selectDue(query, values).map((row) => ({
-          id: row.id,
-          type: row.type,
-          version: row.version,
-          payload: structuredClone(row.payload),
-          headers: structuredClone(row.headers),
-          occurred_at: row.occurred_at,
-          attempts: row.attempts,
-        }));
+  function applyUpdate(query: string, values: unknown[]): number {
+    updates.push({ query, values });
+    const row = rows.find((candidate) => candidate.id === String(values[0]));
+    if (row === undefined) return 0;
+    if (query.includes('published_at = now()')) {
+      if (row.published_at !== null) return 0;
+      if (
+        query.includes('next_attempt_at = $2') &&
+        row.next_attempt_at !== asTime(values[1])
+      ) {
+        return 0;
+      }
+      row.published_at = now;
+      row.last_error = null;
+      return 1;
+    }
+    if (row.published_at !== null) return 0;
+    if (
+      query.includes('next_attempt_at = $4') &&
+      row.next_attempt_at !== asTime(values[3])
+    ) {
+      return 0;
+    }
+    // Failure bookkeeping.
+    row.attempts += 1;
+    row.next_attempt_at = asTime(values[1]);
+    row.last_error = String(values[2]);
+    return 1;
+  }
+
+  const queryRawUnsafe = vi.fn(
+    async (query: string, ...values: unknown[]) => {
+      if (query.includes('WITH due AS')) {
+        return claimDue(query, values);
       }
       return [];
-    }),
-    $executeRawUnsafe: vi.fn(async (query: string, ...values: unknown[]) => {
-      applyUpdate(query, values);
-      return 1;
-    }),
-  };
-
+    },
+  );
+  const executeRawUnsafe = vi.fn(async (query: string, ...values: unknown[]) =>
+    applyUpdate(query, values),
+  );
+  const transaction = vi.fn(async () => {
+    throw new Error('OutboxWorker must not hold a transaction across publishes');
+  });
   const client = {
-    $queryRawUnsafe: tx.$queryRawUnsafe,
-    $executeRawUnsafe: tx.$executeRawUnsafe,
-    $transaction: vi.fn(async <R>(
-      fn: (tx: RawSqlClient) => Promise<R>,
-      options: { maxWait?: number; timeout?: number } | undefined,
-    ) => {
-      txOptions.push(options ?? {});
-      return fn(tx);
-    }),
-  };
+    $queryRawUnsafe: queryRawUnsafe,
+    $executeRawUnsafe: executeRawUnsafe,
+    $transaction: transaction,
+  } as RawSqlClient & { $transaction: typeof transaction };
 
-  return { rows, selects, updates, txOptions, client, tx, setNow: (t: number) => (now = t), advance: (ms: number) => (now += ms), getNow: () => now };
+  return {
+    rows,
+    claims,
+    updates,
+    client,
+    queryRawUnsafe,
+    executeRawUnsafe,
+    transaction,
+    setNow: (t: number) => (now = t),
+    advance: (ms: number) => (now += ms),
+    getNow: () => now,
+  };
 }
 
 function makePublisher(): {
@@ -132,7 +167,7 @@ function makeWorker(
   overrides: Partial<OutboxWorkerOptions> = {},
 ): OutboxWorker {
   return new OutboxWorker({
-    client: db.client as never,
+    client: db.client,
     publisher,
     batchSize: 50,
     pollIntervalMs: 20,
@@ -142,22 +177,41 @@ function makeWorker(
 }
 
 describe('OutboxWorker.drainOnce', () => {
-  it('runs one interactive transaction selecting due rows with SKIP LOCKED', async () => {
+  it('claims due rows with SKIP LOCKED in one short statement, outside a transaction', async () => {
     const db = makeFakeDb();
     db.rows.push(rows());
     const worker = makeWorker(db, makePublisher().publisher);
+    const before = Date.now();
 
     const handled = await worker.drainOnce();
 
     expect(handled).toBe(1);
-    expect(db.txOptions).toEqual([{ maxWait: 5_000, timeout: 30_000 }]);
-    const [select] = db.selects;
-    expect(select.query).toContain('published_at IS NULL');
-    expect(select.query).toContain('(next_attempt_at IS NULL OR next_attempt_at <= now())');
-    expect(select.query).toContain('ORDER BY occurred_at');
-    expect(select.query).toContain('LIMIT $1');
-    expect(select.query).toContain('FOR UPDATE SKIP LOCKED');
-    expect(select.values[0]).toBe(50); // small batch
+    expect(db.transaction).not.toHaveBeenCalled();
+    const [claim] = db.claims;
+    expect(claim.query).toContain('WITH due AS');
+    expect(claim.query).toContain('published_at IS NULL');
+    expect(claim.query).toContain(
+      '(next_attempt_at IS NULL OR next_attempt_at <= now())',
+    );
+    expect(claim.query).toContain('ORDER BY occurred_at');
+    expect(claim.query).toContain('LIMIT $1');
+    expect(claim.query).toContain('FOR UPDATE SKIP LOCKED');
+    expect(claim.query).toContain('UPDATE outbox_events AS claimed');
+    expect(claim.query).toContain('SET next_attempt_at = $2::timestamptz');
+    expect(claim.query).toContain('RETURNING');
+    expect(claim.values[0]).toBe(50); // small batch
+    const leaseUntil = (claim.values[1] as Date).getTime();
+    expect(leaseUntil).toBeGreaterThanOrEqual(before + DEFAULT_CLAIM_LEASE_MS);
+  });
+
+  it('rejects non-positive or fractional claim leases', () => {
+    const db = makeFakeDb();
+    const publisher = makePublisher().publisher;
+    for (const claimLeaseMs of [0, -1, 1.5, Number.NaN]) {
+      expect(() => makeWorker(db, publisher, { claimLeaseMs })).toThrow(
+        /claimLeaseMs/,
+      );
+    }
   });
 
   it('maps snake_case rows to envelopes', async () => {
@@ -190,35 +244,72 @@ describe('OutboxWorker.drainOnce', () => {
     ]);
   });
 
-  it('publishes with confirm and only then marks the row published', async () => {
+  it('publishes with confirm and only then marks the row published, with no lock held across the confirm', async () => {
     const db = makeFakeDb();
-    db.rows.push(rows(), rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1' }));
-    const { publisher } = makePublisher();
-    const worker = makeWorker(db, publisher, { batchSize: 50 });
+    db.rows.push(
+      rows(),
+      rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1' }),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const publish = vi.fn(async () => {
+      await gate;
+    });
+    const worker = makeWorker(db, { publish }, { claimLeaseMs: 60_000 });
 
-    await worker.drainOnce();
+    const draining = worker.drainOnce();
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    expect(
+      db.updates.some((update) => update.query.includes('published_at = now()')),
+    ).toBe(false);
+    // Both rows are leased (invisible to a competing worker) while confirms
+    // are outstanding; no transaction or row lock is waiting on the broker.
+    expect(db.transaction).not.toHaveBeenCalled();
+    expect(db.rows[0].next_attempt_at).toBeGreaterThan(db.getNow() + 50_000);
+    const competing = makePublisher();
+    const peer = makeWorker(db, competing.publisher, { claimLeaseMs: 60_000 });
+    expect(await peer.drainOnce()).toBe(0);
+    expect(competing.publisher.publish).not.toHaveBeenCalled();
 
-    expect(db.updates.filter((u) => u.query.includes('published_at'))).toHaveLength(2);
-    for (const r of db.rows) {
-      expect(r.published_at).not.toBeNull();
-      expect(r.last_error).toBeNull();
+    release();
+    await draining;
+
+    expect(
+      db.updates.filter((update) =>
+        update.query.includes('published_at = now()'),
+      ),
+    ).toHaveLength(2);
+    for (const row of db.rows) {
+      expect(row.published_at).not.toBeNull();
+      expect(row.last_error).toBeNull();
     }
   });
 
-  it('records failed publishes with attempts + backoff, in the same transaction', async () => {
+  it('records failed publishes with attempts + backoff and keeps the batch alive', async () => {
     const db = makeFakeDb();
-    db.rows.push(rows(), rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1', attempts: 2 }));
+    db.rows.push(
+      rows(),
+      rows({
+        id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1',
+        attempts: 2,
+      }),
+    );
     const fake = makePublisher();
     fake.refuser.refusals = 1;
     const worker = makeWorker(db, fake.publisher);
 
     await worker.drainOnce();
 
-    const failure = db.updates.find((u) => !u.query.includes('published_at = now()'));
+    const failure = db.updates.find(
+      (update) => !update.query.includes('published_at = now()'),
+    );
     expect(failure).toBeDefined();
     expect(failure?.query).toContain('attempts = attempts + 1');
     expect(failure?.query).toContain('next_attempt_at = $2::timestamptz');
     expect(failure?.query).toContain('last_error = $3');
+    expect(failure?.query).toContain('next_attempt_at = $4::timestamptz');
 
     const failed = db.rows[0];
     expect(failed.attempts).toBe(1);
@@ -231,6 +322,7 @@ describe('OutboxWorker.drainOnce', () => {
     // the peer row was still published
     expect(db.rows[1].published_at).not.toBeNull();
   });
+
   it('clamps the backoff ladder at its last entry', async () => {
     const db = makeFakeDb();
     db.rows.push(rows({ attempts: 99 })); // exhausted queue row
@@ -245,11 +337,16 @@ describe('OutboxWorker.drainOnce', () => {
 
   it('putting a malformed row through the failure path keeps the batch alive', async () => {
     const db = makeFakeDb();
-    db.rows.push(rows({ type: 'garbage' }), rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1' }));
+    db.rows.push(
+      rows({ type: 'garbage' }),
+      rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1' }),
+    );
     const { publisher } = makePublisher();
     await makeWorker(db, publisher).drainOnce();
 
-    const failure = db.updates.find((u) => !u.query.includes('published_at = now()'));
+    const failure = db.updates.find(
+      (update) => !update.query.includes('published_at = now()'),
+    );
     expect(failure?.values[2]).toContain('type'); // the envelope schema complains
     expect(publisher.publish).toHaveBeenCalledTimes(1); // only the valid row
     expect(db.rows[0].attempts).toBe(1);
@@ -262,7 +359,7 @@ describe('OutboxWorker.drainOnce', () => {
       rows(),
       rows({ id: '01a19104-8651-78a5-bbd6-dc8a35ffadb1' }),
     );
-    // On the FAKE clock the second row waits 60 s.
+    // On the fake clock the second row waits 60 s.
     db.rows[1].next_attempt_at = db.getNow() + 60_000;
     const { publisher } = makePublisher();
     const worker = makeWorker(db, publisher);
@@ -277,7 +374,14 @@ describe('OutboxWorker.drainOnce', () => {
   it('drains in small batches, oldest first', async () => {
     const db = makeFakeDb();
     for (let i = 0; i < 7; i++) {
-      db.rows.push(rows({ id: `01a19104-8651-78a5-bbd6-dc8a35ffadb${i}`, occurred_at: new Date(Date.parse('2026-11-02T09:00:01.000Z') - i) }));
+      db.rows.push(
+        rows({
+          id: `01a19104-8651-78a5-bbd6-dc8a35ffadb${i}`,
+          occurred_at: new Date(
+            Date.parse('2026-11-02T09:00:01.000Z') - i,
+          ),
+        }),
+      );
     }
     const { publisher, published } = makePublisher();
     const worker = makeWorker(db, publisher, { batchSize: 3 });
@@ -289,8 +393,46 @@ describe('OutboxWorker.drainOnce', () => {
     expect(published.map((envelope) => envelope.id)).toEqual(
       [...db.rows]
         .sort((a, b) => a.occurred_at.getTime() - b.occurred_at.getTime())
-        .map((r) => r.id), // ascending occurred_at (oldest first) across batches
+        .map((row) => row.id), // ascending occurred_at (oldest first) across batches
     );
+  });
+
+  it('reclaims a row after the claim lease expires and fences the stale completion', async () => {
+    const db = makeFakeDb();
+    db.rows.push(rows());
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    const publish = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) await gate;
+    });
+    const first = makeWorker(db, { publish }, { claimLeaseMs: 25 });
+    const second = makeWorker(db, { publish }, { claimLeaseMs: 25 });
+
+    const firstDrain = first.drainOnce();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    expect(db.rows[0].published_at).toBeNull();
+    const firstLease = db.rows[0].next_attempt_at!;
+
+    // The first worker is stuck past its lease; the row becomes claimable.
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(firstLease));
+    db.setNow(Date.now() + 1_000);
+    expect(await second.drainOnce()).toBe(1);
+    expect(calls).toBe(2);
+    const publishedAt = db.rows[0].published_at;
+    const secondLease = db.rows[0].next_attempt_at!;
+    expect(publishedAt).not.toBeNull();
+    expect(secondLease).not.toBe(firstLease);
+
+    // The stale worker's late completion targets the old lease and is ignored.
+    db.advance(500);
+    releaseFirst();
+    await firstDrain;
+    expect(db.rows[0].published_at).toBe(publishedAt);
+    expect(db.rows[0].next_attempt_at).toBe(secondLease);
   });
 });
 
@@ -304,9 +446,50 @@ describe('OutboxWorker loop', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     await worker.stop();
 
-    const inflightDrains = db.txOptions.length;
+    const inflightClaims = db.claims.length;
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(db.txOptions.length).toBe(inflightDrains); // nothing new after stop
+    expect(db.claims.length).toBe(inflightClaims); // nothing new after stop
+  });
+
+  it('waits for the poll interval with one full-length timer', async () => {
+    const db = makeFakeDb();
+    const worker = makeWorker(db, makePublisher().publisher, {
+      pollIntervalMs: 60_000,
+    });
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      worker.start();
+      await vi.waitFor(() =>
+        expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 60_000),
+      );
+    } finally {
+      await worker.stop();
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('drains a full batch again immediately instead of waiting the poll interval', async () => {
+    const db = makeFakeDb();
+    for (let i = 0; i < 4; i++) {
+      db.rows.push(
+        rows({ id: `01a19104-8651-78a5-bbd6-dc8a35ffadb${i}` }),
+      );
+    }
+    const { publisher } = makePublisher();
+    const worker = makeWorker(db, publisher, {
+      batchSize: 2,
+      pollIntervalMs: 60_000,
+    });
+
+    worker.start();
+    try {
+      await vi.waitFor(() =>
+        expect(db.rows.every((row) => row.published_at !== null)).toBe(true),
+      );
+      expect(db.claims).toHaveLength(3); // two full batches, then an empty probe
+    } finally {
+      await worker.stop();
+    }
   });
 
   it('stop() is graceful: it waits for the in-flight drain', async () => {
@@ -340,14 +523,13 @@ describe('OutboxWorker loop', () => {
     expect(settled).toBe(true);
   });
 
-  it('surfaces broken transactions through onError and keeps polling', async () => {
-    const failing = {
-      $queryRawUnsafe: vi.fn(async () => []),
-      $executeRawUnsafe: vi.fn(async () => 1),
-      $transaction: vi.fn(async () => {
+  it('surfaces broken connections through onError and keeps polling', async () => {
+    const failing: RawSqlClient = {
+      $queryRawUnsafe: vi.fn(async () => {
         throw new Error('connection dead');
       }),
-    } as unknown as RawSqlTransactionalClient;
+      $executeRawUnsafe: vi.fn(async () => 1),
+    };
     const onError = vi.fn();
     const worker = new OutboxWorker({
       client: failing,

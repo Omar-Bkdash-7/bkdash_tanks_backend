@@ -12,6 +12,7 @@ export {
   OutboxWorker,
   DEFAULT_BACKOFF_DELAYS_MS,
   DEFAULT_BATCH_SIZE,
+  DEFAULT_CLAIM_LEASE_MS,
   DEFAULT_POLL_INTERVAL_MS,
   type OutboxPublisher,
   type OutboxWorkerOptions,
