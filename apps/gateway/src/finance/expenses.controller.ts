@@ -9,13 +9,20 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   FINANCE_EXPENSES_CREATE_RPC,
   FINANCE_EXPENSES_GET_RPC,
   FINANCE_EXPENSES_LIST_RPC,
+  expenseStatusSchema,
   financeExpenseCreateMessageSchema,
+  financeExpenseSortSchema,
   financeExpenseCreateResponseSchema,
   financeExpenseGetMessageSchema,
   financeExpenseGetResponseSchema,
@@ -50,6 +57,33 @@ import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 const expenseIdSchema = z.uuid();
 
 const createBodySchema = financeExpenseCreateMessageSchema.omit({ actor: true });
+
+/** The expense list query as it arrives over HTTP (numbers are strings). */
+const listQuerySchema = z
+  .object({
+    categoryId: z.uuid().optional(),
+    accountId: z.uuid().optional(),
+    status: expenseStatusSchema.optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    sort: financeExpenseSortSchema.default('expenseDate_desc'),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+    cursor: z.string().min(1).optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    const verdict = financeExpensesListMessageSchema.safeParse(query);
+    if (verdict.success) return;
+    for (const issue of verdict.error.issues) {
+      context.addIssue({
+        code: 'custom',
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  });
+type ListQuery = z.infer<typeof listQuerySchema>;
 
 @ApiTags('finance')
 @ApiBearerAuth('authAccessToken')
@@ -97,16 +131,49 @@ export class ExpensesController {
     summary: 'List expenses, newest first',
     description:
       'Paged; filter by category, account, status and an inclusive date range. ' +
-      '`total` counts the filtered rows.',
+      '`sort` picks expenseDate_desc (default), expenseDate_asc, amount_desc or ' +
+      'amount_asc. Send the previous `nextCursor` back as `cursor` for a keyset ' +
+      'page instead of a deep `offset`; `nextCursor: null` means the last page. ' +
+      '`cursor` cannot be combined with `offset`. `total` counts the filtered rows.',
+  })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    schema: {
+      type: 'string',
+      enum: [
+        'expenseDate_desc',
+        'expenseDate_asc',
+        'amount_desc',
+        'amount_asc',
+      ],
+      default: 'expenseDate_desc',
+    },
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+  })
+  @ApiQuery({
+    name: 'offset',
+    required: false,
+    schema: { type: 'integer', minimum: 0, default: 0 },
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    schema: { type: 'string' },
+    description: 'The `nextCursor` of the previous page.',
   })
   async list(
-    @Query(new ZodValidationPipe(financeExpensesListMessageSchema))
-    query: FinanceExpensesListMessage,
+    @Query(new ZodValidationPipe(listQuerySchema)) query: ListQuery,
   ): Promise<Omit<FinanceExpensesListResponse, 'ok'>> {
+    const payload: FinanceExpensesListMessage = query;
     const response = await this.rpc.call<FinanceExpensesListResponse>({
       queue: FINANCE_EXPENSES_LIST_RPC,
       request: financeExpensesListMessageSchema,
-      payload: query,
+      payload,
       response: financeExpensesListResponseSchema,
     });
     return {
@@ -114,6 +181,7 @@ export class ExpensesController {
       total: response.total,
       limit: response.limit,
       offset: response.offset,
+      nextCursor: response.nextCursor ?? null,
     };
   }
 

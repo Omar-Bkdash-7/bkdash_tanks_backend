@@ -1,5 +1,12 @@
 import { Body, Controller, Get, Inject, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   INVENTORY_AVAILABILITY_CHECK_RPC,
@@ -13,6 +20,7 @@ import {
   itemTypeSchema,
   ledgerListMessageSchema,
   ledgerListResponseSchema,
+  ledgerSortSchema,
   movementTypeSchema,
   stockSourceTypeSchema,
   type AccessTokenClaims,
@@ -64,10 +72,26 @@ const ledgerQuerySchema = z
     sourceId: z.uuid().optional(),
     from: businessDateSchema.optional(),
     to: businessDateSchema.optional(),
+    sort: ledgerSortSchema.default('occurredAt_desc'),
     limit: z.coerce.number().int().min(1).max(100).default(50),
     offset: z.coerce.number().int().min(0).default(0),
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((query, context) => {
+    const verdict = ledgerListMessageSchema.safeParse({
+      ...query,
+      permissions: [],
+    });
+    if (verdict.success) return;
+    for (const issue of verdict.error.issues) {
+      context.addIssue({
+        code: 'custom',
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  });
 
 const availabilityBodySchema = z
   .object({
@@ -143,7 +167,39 @@ export class StockController {
 
   @Get('ledger')
   @RequirePermissions('inventory:read')
-  @ApiOperation({ summary: 'The append-only stock history' })
+  @ApiOperation({
+    summary: 'The append-only stock history',
+    description:
+      'Newest `occurredAt` first by default; `sort=occurredAt_asc` reverses it. ' +
+      '`limit` is capped at 100. Send the previous `nextCursor` back as ' +
+      '`cursor` for a keyset page instead of a deep `offset`; `nextCursor: null` ' +
+      'means the last page. `cursor` cannot be combined with `offset`.',
+  })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    schema: {
+      type: 'string',
+      enum: ['occurredAt_desc', 'occurredAt_asc'],
+      default: 'occurredAt_desc',
+    },
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+  })
+  @ApiQuery({
+    name: 'offset',
+    required: false,
+    schema: { type: 'integer', minimum: 0, default: 0 },
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    schema: { type: 'string' },
+    description: 'The `nextCursor` of the previous page.',
+  })
   async ledger(
     @Query(new ZodValidationPipe(ledgerQuerySchema))
     query: z.infer<typeof ledgerQuerySchema>,

@@ -4561,9 +4561,55 @@
         }
       },
       "get": {
-        "description": "Paged; filter by category, account, status and an inclusive date range. `total` counts the filtered rows.",
+        "description": "Paged; filter by category, account, status and an inclusive date range. `sort` picks expenseDate_desc (default), expenseDate_asc, amount_desc or amount_asc. Send the previous `nextCursor` back as `cursor` for a keyset page instead of a deep `offset`; `nextCursor: null` means the last page. `cursor` cannot be combined with `offset`. `total` counts the filtered rows.",
         "operationId": "ExpensesController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `nextCursor` of the previous page."
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "expenseDate_desc",
+                "expenseDate_asc",
+                "amount_desc",
+                "amount_asc"
+              ],
+              "default": "expenseDate_desc"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The answer",
@@ -14893,8 +14939,53 @@
     },
     "/v1/stock/ledger": {
       "get": {
+        "description": "Newest `occurredAt` first by default; `sort=occurredAt_asc` reverses it. `limit` is capped at 100. Send the previous `nextCursor` back as `cursor` for a keyset page instead of a deep `offset`; `nextCursor: null` means the last page. `cursor` cannot be combined with `offset`.",
         "operationId": "StockController_ledger",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `nextCursor` of the previous page."
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "occurredAt_desc",
+                "occurredAt_asc"
+              ],
+              "default": "occurredAt_desc"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The answer",
@@ -16456,9 +16547,55 @@
         }
       },
       "get": {
-        "description": "Paged; filter by either account, status and an inclusive `transferDate` range. `total` counts the filtered rows.",
+        "description": "Paged; filter by either account, status and an inclusive `transferDate` range. `sort` picks transferDate_desc (default), transferDate_asc, amount_desc or amount_asc (the source `fromAmount`). Send the previous `nextCursor` back as `cursor` for a keyset page instead of a deep `offset`; `nextCursor: null` means the last page. `cursor` cannot be combined with `offset`. `total` counts the filtered rows.",
         "operationId": "TransfersController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `nextCursor` of the previous page."
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transferDate_desc",
+                "transferDate_asc",
+                "amount_desc",
+                "amount_asc"
+              ],
+              "default": "transferDate_desc"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The answer",
@@ -24133,6 +24270,10 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "nextCursor": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -30310,6 +30451,10 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "nextCursor": {
+            "nullable": true,
+            "type": "string"
+          },
           "costsVisible": {
             "type": "boolean"
           }
@@ -31169,6 +31314,10 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "nextCursor": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [

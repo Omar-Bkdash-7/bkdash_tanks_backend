@@ -193,24 +193,64 @@ Every list endpoint returns a page object:
 }
 ```
 
-- `limit` and `offset` are the only supported pagination parameters today.
-- `limit` is capped at the service maximum (currently 200); values above the
-  cap are clamped, not rejected.
+- `limit` and `offset` remain supported on every list endpoint.
+- `limit` is capped at the service maximum (currently 200, or 100 on some
+  routes such as the stock ledger); values above the cap are rejected as
+  `400 query_validation` by the affected routes.
 - `offset` is zero-based.
 - `total` is the count of matched records **before** pagination. Use
   `offset + items.length < total` to decide whether another page exists.
 - Pages are stable for the duration of a single request; newly arriving data
   may appear on the next page.
 
+### Keyset pagination on the large tables
+
+Deep offsets make the database walk and discard every skipped row, so the
+large, append-heavy tables also accept a **keyset cursor**:
+
+- `GET /v1/stock/ledger` — cursor over `(occurredAt, id)`;
+- `GET /v1/expenses` — cursor over the chosen sort key (`expenseDate` plus
+  `createdAt`/`id`, or `amount` plus `id`);
+- `GET /v1/transfers` — cursor over the chosen sort key (`transferDate` plus
+  `docNo`/`id`, or `fromAmount` plus `id`);
+- `GET /v1/exchange-rates/history` — cursor over `(effectiveAt, id)`;
+- `GET /v1/customers/{id}/statement` — cursor over
+  `(businessDate, occurredAt, id)`.
+
+Each of these replies carries `nextCursor: string | null`. Send the previous
+`nextCursor` back as `cursor` to read the next page; `nextCursor: null` means
+the page was the last one. The cursor is opaque (base64url of the sort key)
+and carries no offset, so a row inserted between two pages can neither appear
+twice nor be skipped.
+
+- `cursor` cannot be combined with a non-zero `offset` (`400 query_validation`).
+- A cursor that this route (or this sort order) did not issue is
+  `400 query_validation` (or `400 body_validation` on an RPC message), never
+  a silently empty page.
+- `total` still reports the full filtered count for a pager, but keyset
+  clients should follow `nextCursor`, not `offset + items.length < total`.
+
+The `audit_trail` table is internal and has no public `/v1` list endpoint, so
+it has no cursor contract today.
+
 Client rule: never assume `items.length` equals `limit` means "there is a
-next page" — rely on `total`.
+next page" — rely on `total` for offset paging and on `nextCursor` for keyset
+paging.
 
 ## Sorting
 
-Today the only guaranteed sort is the default sort each list endpoint
-documents. There is no generic `sort` query parameter on every endpoint yet.
-If a list endpoint supports a specific sort, it documents it in its own
-description here; do not assume any unspoken ordering.
+Every list endpoint keeps its documented default ordering. Where staff screens
+need another order, the route exposes an explicit `sort` query parameter:
+
+- `GET /v1/stock/ledger`: `occurredAt_desc` (default) or `occurredAt_asc`;
+- `GET /v1/expenses`: `expenseDate_desc` (default), `expenseDate_asc`,
+  `amount_desc` or `amount_asc`;
+- `GET /v1/transfers`: `transferDate_desc` (default), `transferDate_asc`,
+  `amount_desc` or `amount_asc` (the source `fromAmount`).
+
+An unknown `sort` value is `400 query_validation`. A keyset cursor is tied to
+the sort order that issued it: change `sort` and start again from the first
+page without `cursor`.
 
 Stable default orderings today (from the routes):
 
@@ -220,12 +260,14 @@ Stable default orderings today (from the routes):
 - payments/receipts: newest first;
 - supplier payments: newest first;
 - stock history: newest first;
+- expenses: newest `expenseDate` first, then `createdAt` newest first;
+- transfers: newest `transferDate` first, then `docNo` newest first;
 - attendance: newest day first;
 - payroll periods: newest first;
 - production reports: per-run order (as returned by the service).
 
-If you depend on a particular order, sort in the client or wait for an
-explicit `?sort=` contract addition.
+If you depend on a particular order, use a route's documented `sort` parameter
+or sort in the client; do not assume any unspoken ordering.
 
 ## Filtering
 
@@ -255,6 +297,8 @@ Examples of real filter shapes:
 - `GET /customers?search=Noor&type=WHOLESALE&status=ACTIVE&priceListId=...&includeMerged=true&limit=50&offset=0`
 - `GET /invoices?customerId=...&status=CONFIRMED&paymentStatus=PARTIAL&limit=50&offset=0`
 - `GET /customers/{customerId}/statement?currency=SYP&from=2026-01-01&to=2026-04-30&format=JSON`
+- `GET /expenses?sort=amount_desc&limit=50&cursor=<previous nextCursor>`
+- `GET /stock/ledger?sort=occurredAt_asc&limit=100&cursor=<previous nextCursor>`
 
 ## The order state matrix
 
