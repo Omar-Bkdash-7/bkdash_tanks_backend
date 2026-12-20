@@ -101,7 +101,7 @@ export class InventoryRpcRunner {
    * here is built fresh and must declare its topology idempotently.
    */
   private async open(connection: ChannelModel): Promise<MessagingSession> {
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error({ err: err.message }, 'inventory.rpc.channel_error');
     });

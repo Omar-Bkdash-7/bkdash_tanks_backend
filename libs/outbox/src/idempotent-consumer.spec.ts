@@ -1,4 +1,4 @@
-import type { Channel, ConsumeMessage } from 'amqplib';
+import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
 import { makeEventEnvelope, type EventEnvelope } from '@bkdash/contracts';
 import type { RawSqlClient, RawSqlTransactionalClient } from './client.js';
@@ -17,18 +17,31 @@ function envelope(): EventEnvelope {
 }
 
 /** Channel double in the EventConsumer style (consumer.spec.ts). */
-function createMockChannel(): Channel {
+function createMockChannel(): ConfirmChannel {
   return {
     prefetch: vi.fn().mockResolvedValue(undefined),
     consume: vi.fn().mockResolvedValue({ consumerTag: 'tag' } as never),
     cancel: vi.fn().mockResolvedValue(undefined),
     ack: vi.fn(),
-    sendToQueue: vi.fn(),
-  } as unknown as Channel;
+    nack: vi.fn(),
+    sendToQueue: vi.fn(
+      (
+        _queue: string,
+        _content: Buffer,
+        _options?: unknown,
+        callback?: (error: unknown) => void,
+      ) => {
+        callback?.(null);
+        return true;
+      },
+    ),
+  } as unknown as ConfirmChannel;
 }
 
 /** The consume callback EventConsumer.start() registers. */
-function consumeCallback(channel: Channel): (message: ConsumeMessage | null) => void {
+function consumeCallback(
+  channel: ConfirmChannel,
+): (message: ConsumeMessage | null) => void {
   const mock = channel.consume as unknown as { mock: { calls: unknown[][] } };
   const each = mock.mock.calls[0] as unknown[];
   return each[1] as (message: ConsumeMessage | null) => void;
@@ -75,7 +88,7 @@ function makeClient(state: TestState): { client: RawSqlTransactionalClient; tx: 
 
 class TestIdempotentConsumer extends IdempotentConsumer {
   constructor(
-    channel: Channel,
+    channel: ConfirmChannel,
     queue: string,
     dlq: string,
     options: IdempotentConsumerOptions,
@@ -173,6 +186,28 @@ describe('IdempotentConsumer', () => {
     await vi.waitFor(() => expect(state.applies).toHaveLength(1));
     expect(state.transactions).toBe(2);
     expect(channel.ack).toHaveBeenCalledTimes(1); // only attempt 2 acked
+  });
+
+  it('forwards the queue-specific prefetch to the channel', async () => {
+    const state: TestState = {
+      txInserted: [],
+      transactions: 0,
+      applies: [],
+      failFirstApply: false,
+    };
+    const { client } = makeClient(state);
+    const channel = createMockChannel();
+    const consumer = new TestIdempotentConsumer(
+      channel,
+      'c.unit.prefetch',
+      'c.unit.prefetch.dlq',
+      { consumerName: 'unit-prefetch', client, prefetch: 3 },
+      state,
+    );
+
+    await consumer.start();
+
+    expect(channel.prefetch).toHaveBeenCalledWith(3);
   });
 
   it('rejects consumer names that cannot persist in VarChar(80)', () => {

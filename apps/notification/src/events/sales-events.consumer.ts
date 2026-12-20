@@ -5,8 +5,11 @@ import {
   salesOrderRequestedDataSchema,
   type EventEnvelope,
 } from '@bkdash/contracts';
-import { EventConsumer } from '@bkdash/messaging';
-import type { Channel } from 'amqplib';
+import {
+  EventConsumer,
+  type EventConsumerOptions,
+} from '@bkdash/messaging';
+import type { ConfirmChannel } from 'amqplib';
 import type { NotificationService } from '../notification.service.js';
 import type { StaffRecipients } from './staff-recipients.js';
 
@@ -38,11 +41,18 @@ export class SalesEventsConsumer extends EventConsumer {
   private readonly recipients: StaffRecipients;
 
   constructor(
-    channel: Channel,
+    channel: ConfirmChannel,
     notifications: NotificationService,
     recipients: StaffRecipients,
+    options?: EventConsumerOptions,
   ) {
-    super(channel, NOTIFICATION_SALES_QUEUE, NOTIFICATION_SALES_DLQ);
+    super(
+      channel,
+      NOTIFICATION_SALES_QUEUE,
+      NOTIFICATION_SALES_DLQ,
+      undefined,
+      options,
+    );
     this.notifications = notifications;
     this.recipients = recipients;
   }

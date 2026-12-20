@@ -95,7 +95,7 @@ export class ExchangeRateRunner {
   }
 
   private async open(connection: ChannelModel): Promise<MessagingSession> {
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error(
         { err: err.message },

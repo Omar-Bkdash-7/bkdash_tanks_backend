@@ -12,7 +12,7 @@ import {
 } from '@bkdash/contracts';
 import { OutboxService, type RawSqlClient } from '@bkdash/outbox';
 import { startPostgres, type StartedPostgres } from '@bkdash/testing';
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -185,7 +185,7 @@ describe('sales invoice issue (integration)', () => {
 
     // The apply step takes no channel of its own; start()/the broker are not
     // part of what this suite verifies.
-    consumer = new TestableConsumer({} as Channel, {
+    consumer = new TestableConsumer({} as ConfirmChannel, {
       client: prisma,
       outbox: new OutboxService(),
     });

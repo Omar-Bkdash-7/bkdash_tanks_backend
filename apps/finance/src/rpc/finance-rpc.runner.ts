@@ -203,11 +203,11 @@ export class FinanceRpcRunner {
       { queue: FINANCE_INVENTORY_QUEUE, dlq: FINANCE_INVENTORY_DLQ },
     ];
     const ledgerConsumers: Array<{
-      channel: Awaited<ReturnType<typeof connection.createChannel>>;
+      channel: Awaited<ReturnType<typeof connection.createConfirmChannel>>;
       consumer: FinanceEventsConsumer;
     }> = [];
     for (const [index, target] of ledgerTargets.entries()) {
-      const ledgerChannel = await connection.createChannel();
+      const ledgerChannel = await connection.createConfirmChannel();
       ledgerChannel.on('error', (err: Error) => {
         this.logger?.error(
           { err: err.message, queue: target.queue },

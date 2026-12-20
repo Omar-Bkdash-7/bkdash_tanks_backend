@@ -12,7 +12,7 @@ import {
 } from '@bkdash/contracts';
 import { OutboxService, type RawSqlClient } from '@bkdash/outbox';
 import { startPostgres, type StartedPostgres } from '@bkdash/testing';
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -210,7 +210,7 @@ describe('sales cancellation and returns in inventory (integration)', () => {
 
     const outbox = new OutboxService();
     engine = new StockEngine(outbox);
-    consumer = new TestableConsumer({} as Channel, {
+    consumer = new TestableConsumer({} as ConfirmChannel, {
       client: prisma,
       outbox,
       engine,

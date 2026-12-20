@@ -175,7 +175,7 @@ export class SalesRpcRunner {
     if (!timeZone) {
       throw new Error('sales: FACTORY_TIMEZONE is not configured');
     }
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error({ err: err.message }, 'sales.rpc.channel_error');
     });

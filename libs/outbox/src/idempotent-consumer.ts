@@ -1,4 +1,4 @@
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 import type { EventEnvelope } from '@bkdash/contracts';
 import { EventConsumer } from '@bkdash/messaging';
 import type { RawSqlClient, RawSqlTransactionalClient } from './client.js';
@@ -32,6 +32,8 @@ export interface IdempotentConsumerOptions {
   transactionTimeoutMs?: number;
   /** Forwarded to {@link EventConsumer} (12-events.md retry policy). */
   retryDelaysMs?: readonly number[];
+  /** Max unacked deliveries for this queue; defaults to 10 (see EventConsumer). */
+  prefetch?: number;
 }
 
 const INSERT_PROCESSED_SQL = `
@@ -46,7 +48,7 @@ export abstract class IdempotentConsumer extends EventConsumer {
   private readonly transactionTimeoutMs: number;
 
   constructor(
-    channel: Channel,
+    channel: ConfirmChannel,
     queue: string,
     dlq: string,
     options: IdempotentConsumerOptions,
@@ -57,7 +59,9 @@ export abstract class IdempotentConsumer extends EventConsumer {
         `IdempotentConsumer: consumerName must be 1..80 characters ("${consumerName}")`,
       );
     }
-    super(channel, queue, dlq, options.retryDelaysMs);
+    super(channel, queue, dlq, options.retryDelaysMs, {
+      prefetch: options.prefetch,
+    });
     this.consumerName = consumerName;
     this.client = options.client;
     this.transactionTimeoutMs = options.transactionTimeoutMs ?? 15_000;

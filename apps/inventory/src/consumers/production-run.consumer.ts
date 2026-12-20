@@ -80,16 +80,18 @@ export class ProductionRunConsumer extends IdempotentConsumer {
   private readonly outbox: OutboxService;
 
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     options: {
       client: PrismaService;
       engine: StockEngine;
       outbox: OutboxService;
+      prefetch?: number;
     },
   ) {
     super(channel, INVENTORY_PRODUCTION_QUEUE, INVENTORY_PRODUCTION_DLQ, {
       consumerName: 'inventory-production-run',
       client: options.client,
+      prefetch: options.prefetch,
     });
     this.engine = options.engine;
     this.outbox = options.outbox;

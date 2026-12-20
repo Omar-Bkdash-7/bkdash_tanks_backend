@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as amqp from 'amqplib';
-import type { Channel, ChannelModel } from 'amqplib';
+import type { Channel, ChannelModel, ConfirmChannel } from 'amqplib';
 import { startRabbitMq, type StartedRabbitMq } from '@bkdash/testing';
 import { setupTopology } from './topology.js';
 import { EventConsumer } from './consumer.js';
@@ -53,14 +53,14 @@ const validEnvelope: EventEnvelope = {
 describe('EventConsumer integration', () => {
   let rabbit: StartedRabbitMq;
   let connection: ChannelModel;
-  let channel: Channel;
+  let channel: ConfirmChannel;
   const queue = 'consumer.test';
   const dlq = 'consumer.test.dlq';
 
   beforeAll(async () => {
     rabbit = await startRabbitMq();
     connection = await amqp.connect(rabbit.url);
-    channel = await connection.createChannel();
+    channel = await connection.createConfirmChannel();
 
     await setupTopology(channel, {
       bindings: [

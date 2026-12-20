@@ -173,7 +173,7 @@ describe('order request alert (cross-service)', () => {
     });
     worker.start();
 
-    consumer = new SalesEventsConsumer(channel, notifications, {
+    consumer = new SalesEventsConsumer(confirmChannel, notifications, {
       emails: async (permission) =>
         permission === 'sales:write' ? [STAFF_EMAIL] : [],
     });

@@ -1,8 +1,21 @@
-import type { Channel, ConsumeMessage } from 'amqplib';
+import type { ConfirmChannel, ConsumeMessage, Options } from 'amqplib';
 import { eventsFailedTotal, eventsProcessedTotal } from '@bkdash/common';
 import { parseEventEnvelope, type EventEnvelope } from '@bkdash/contracts';
 import { InFlight } from './drain.js';
 import { RETRY_DELAYS_MS, delayQueueName } from './topology.js';
+
+/** Default unacked-delivery window of one consumer queue (12-events.md). */
+export const DEFAULT_PREFETCH = 10;
+
+export interface EventConsumerOptions {
+  /**
+   * Maximum unacknowledged deliveries the broker hands to this queue at once
+   * (`channel.prefetch`). Defaults to {@link DEFAULT_PREFETCH}; must be a
+   * positive integer. Per queue, so a slow handler or large payloads on one
+   * queue cannot hold every other queue's slots.
+   */
+  prefetch?: number;
+}
 
 /**
  * An error that can NEVER succeed on retry: the message itself says something
@@ -24,31 +37,41 @@ export class PoisonMessageError extends Error {
 
 /**
  * Abstract base class for event consumers (docs/design/12-events.md retry
- * policy): manual ack, prefetch 10, retry tracking via x-retry-count header.
+ * policy): manual ack on a confirm channel, configurable prefetch (default
+ * 10), retry tracking via x-retry-count header.
  *
  * - Parse failure (invalid JSON or envelope): straight to DLQ, no retries.
  * - Handler failure: publish to delay queue (attempts 0-2) or DLQ (attempt 3+),
- *   then ack the original.
- * - Never nack a message; always ack after routing to delay/DLQ manually.
- *
- * DLQ messages preserve all original headers plus x-retry-count and
- * x-error-reason.
+ *   wait for the broker's publisher confirm, then ack the original.
+ * - If the retry/DLQ publish is not confirmed, the original is never acked:
+ *   it is requeued (or redelivered when the channel closes), so a broker blip
+ *   between publish and ack cannot lose the message.
+ * - Never ack after an unconfirmed publish; DLQ messages preserve all original
+ *   headers plus x-retry-count and x-error-reason.
  */
 export abstract class EventConsumer {
-  protected readonly channel: Channel;
+  protected readonly channel: ConfirmChannel;
   protected readonly queue: string;
   protected readonly dlq: string;
   protected readonly retryDelaysMs: readonly number[];
   protected readonly delayQueues: string[];
+  private readonly prefetch: number;
   private consumerTag?: string;
   private readonly inFlight = new InFlight();
 
   constructor(
-    channel: Channel,
+    channel: ConfirmChannel,
     queue: string,
     dlq: string,
     retryDelaysMs: readonly number[] = RETRY_DELAYS_MS,
+    options: EventConsumerOptions = {},
   ) {
+    const prefetch = options.prefetch ?? DEFAULT_PREFETCH;
+    if (!Number.isInteger(prefetch) || prefetch < 1) {
+      throw new Error(
+        `EventConsumer: prefetch must be a positive integer (got ${String(prefetch)})`,
+      );
+    }
     this.channel = channel;
     this.queue = queue;
     this.dlq = dlq;
@@ -56,14 +79,15 @@ export abstract class EventConsumer {
     this.delayQueues = retryDelaysMs.map((delayMs) =>
       delayQueueName(queue, delayMs),
     );
+    this.prefetch = prefetch;
   }
 
   /** Subclasses implement the business logic here. */
   protected abstract handleEnvelope(envelope: EventEnvelope): Promise<void>;
 
-  /** Starts consuming with prefetch 10 and returns the consumer tag. */
+  /** Starts consuming with this queue's prefetch and returns the consumer tag. */
   async start(): Promise<string> {
-    await this.channel.prefetch(10);
+    await this.channel.prefetch(this.prefetch);
     const { consumerTag } = await this.channel.consume(
       this.queue,
       (message) => {
@@ -122,20 +146,30 @@ export abstract class EventConsumer {
     const event = message.fields.routingKey || 'unknown';
 
     // Poison message (parse/validation failure) or exhausted retries → DLQ
-    if (
-      this.isPoisonMessage(error) ||
-      retryCount >= this.retryDelaysMs.length
-    ) {
-      await this.sendToDlq(message, retryCount, reason);
-      await this.channel.ack(message);
-      eventsFailedTotal.inc({ event, reason: 'dlq' });
-      return;
+    const toDlq =
+      this.isPoisonMessage(error) || retryCount >= this.retryDelaysMs.length;
+
+    try {
+      if (toDlq) {
+        await this.sendToDlq(message, retryCount, reason);
+      } else {
+        await this.sendToDelayQueue(message, retryCount);
+      }
+    } catch (publishError) {
+      // The copy is not confirmed: never ack the original. Requeue it when
+      // the channel is still open; if the channel already closed, the broker
+      // requeues every unacked delivery itself.
+      try {
+        this.channel.nack(message, false, true);
+      } catch {
+        // Channel closed: requeue follows the channel teardown.
+      }
+      throw publishError;
     }
 
-    // Retriable failure → delay queue
-    await this.sendToDelayQueue(message, retryCount);
+    // Only acked after the broker confirmed the retry/DLQ copy exists.
     await this.channel.ack(message);
-    eventsFailedTotal.inc({ event, reason: 'retry' });
+    eventsFailedTotal.inc({ event, reason: toDlq ? 'dlq' : 'retry' });
   }
 
   private isPoisonMessage(error: unknown): boolean {
@@ -166,7 +200,7 @@ export abstract class EventConsumer {
       'x-retry-count': retryCount + 1,
     };
 
-    this.channel.sendToQueue(delayQueue, message.content, {
+    await this.publishConfirmed(delayQueue, message.content, {
       headers,
       persistent: true,
     });
@@ -183,9 +217,35 @@ export abstract class EventConsumer {
       'x-error-reason': reason,
     };
 
-    this.channel.sendToQueue(this.dlq, message.content, {
+    await this.publishConfirmed(this.dlq, message.content, {
       headers,
       persistent: true,
+    });
+  }
+
+  /**
+   * Sends one message through the confirm channel and resolves only once the
+   * broker confirms it. A nack, a closed channel or a synchronous publish
+   * failure rejects so the caller leaves the original delivery unacked.
+   */
+  private publishConfirmed(
+    queue: string,
+    content: Buffer,
+    options: Options.Publish,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const settle = (error: unknown): void => {
+        if (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        } else {
+          resolve();
+        }
+      };
+      try {
+        this.channel.sendToQueue(queue, content, options, settle);
+      } catch (error) {
+        settle(error);
+      }
     });
   }
 }

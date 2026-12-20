@@ -260,11 +260,11 @@ describe('sales order to stock reservation (cross-service integration)', () => {
     }
 
     const outbox = new OutboxService();
-    orderConsumer = new SalesConsumer(channel, {
+    orderConsumer = new SalesConsumer(confirmChannel, {
       client: inventoryPrisma,
       outbox,
     });
-    inventoryEvents = new InventoryEventsConsumer(channel, {
+    inventoryEvents = new InventoryEventsConsumer(confirmChannel, {
       client: salesPrisma,
     });
 

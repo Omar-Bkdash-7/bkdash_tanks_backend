@@ -173,7 +173,7 @@ export class SalesEventsRunner
         'notification.sales: NotificationService is not configured',
       );
     }
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error(
         { err: err.message },

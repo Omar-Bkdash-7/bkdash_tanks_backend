@@ -3,7 +3,7 @@ import {
   authSessionRevokedDataSchema,
   type EventEnvelope,
 } from '@bkdash/contracts';
-import { EventConsumer } from '@bkdash/messaging';
+import { EventConsumer, type EventConsumerOptions } from '@bkdash/messaging';
 import { revocationTtlMs, type SessionRevocationStore } from './revocation.store.js';
 import type { Logger as PinoLogger } from 'pino';
 
@@ -31,12 +31,13 @@ import type { Logger as PinoLogger } from 'pino';
  */
 export class SessionRevocationConsumer extends EventConsumer {
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     private readonly store: SessionRevocationStore,
     private readonly accessTokenTtlSeconds: number,
     private readonly logger?: PinoLogger,
+    options?: EventConsumerOptions,
   ) {
-    super(channel, 'gateway.auth', 'gateway.auth.dlq');
+    super(channel, 'gateway.auth', 'gateway.auth.dlq', undefined, options);
   }
 
   protected async handleEnvelope(envelope: EventEnvelope): Promise<void> {

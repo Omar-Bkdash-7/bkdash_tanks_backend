@@ -358,7 +358,7 @@ describe('transactional outbox + idempotent consumer (integration)', () => {
 
     class AuditConsumer extends IdempotentConsumer {
       constructor(
-        consumerChannel: Channel,
+        consumerChannel: ConfirmChannel,
         options: IdempotentConsumerOptions,
       ) {
         super(consumerChannel, 'c4.t4', 'c4.t4.dlq', options);
@@ -393,7 +393,7 @@ describe('transactional outbox + idempotent consumer (integration)', () => {
       }
     }
 
-    const consumer = new AuditConsumer(channel, {
+    const consumer = new AuditConsumer(confirmChannel, {
       consumerName: 'inventory-stock',
       client: prisma,
       retryDelaysMs: [100, 200, 300],

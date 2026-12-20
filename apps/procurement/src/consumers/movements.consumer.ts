@@ -33,12 +33,13 @@ export const PROCUREMENT_INVENTORY_DLQ = 'procurement.inventory.dlq';
  */
 export class InventoryMovementsConsumer extends IdempotentConsumer {
   constructor(
-    channel: import('amqplib').Channel,
-    options: { client: PrismaService },
+    channel: import('amqplib').ConfirmChannel,
+    options: { client: PrismaService; prefetch?: number },
   ) {
     super(channel, PROCUREMENT_INVENTORY_QUEUE, PROCUREMENT_INVENTORY_DLQ, {
       consumerName: 'procurement-inventory-sync',
       client: options.client,
+      prefetch: options.prefetch,
     });
   }
 
