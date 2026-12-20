@@ -23,7 +23,13 @@ export {
   type EphemeralPublishResult,
   type PublishEphemeralCommandOptions,
 } from './ephemeral.js';
-export { RpcClient, type RpcRequestOptions } from './rpc-client.js';
+export {
+  RpcBackpressureError,
+  RpcClient,
+  RpcTimeoutError,
+  RpcUnavailableError,
+  type RpcRequestOptions,
+} from './rpc-client.js';
 export { RpcServer, type RpcHandlerContext } from './rpc-server.js';
 export {
   MessagingSupervisor,

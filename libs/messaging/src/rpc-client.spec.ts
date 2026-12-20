@@ -1,15 +1,29 @@
+import { EventEmitter } from 'node:events';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Channel, ConsumeMessage } from 'amqplib';
-import { RpcClient } from './rpc-client.js';
+import {
+  RpcBackpressureError,
+  RpcClient,
+  RpcTimeoutError,
+  RpcUnavailableError,
+} from './rpc-client.js';
 
-function createMockChannel(): Channel {
-  return {
+type MockChannel = Channel & EventEmitter;
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function createMockChannel(): MockChannel {
+  return Object.assign(new EventEmitter(), {
     consume: vi
       .fn()
       .mockResolvedValue({ consumerTag: 'test-consumer-tag' } as never),
     cancel: vi.fn().mockResolvedValue(undefined),
-    publish: vi.fn(),
-  } as unknown as Channel;
+    publish: vi.fn().mockReturnValue(true),
+  }) as unknown as MockChannel;
 }
 
 function createMockReply(
@@ -24,7 +38,7 @@ function createMockReply(
 }
 
 describe('RpcClient', () => {
-  let channel: Channel;
+  let channel: MockChannel;
   let client: RpcClient;
   let consumeCallback: (message: ConsumeMessage | null) => void;
 
@@ -255,6 +269,196 @@ describe('RpcClient', () => {
 
       await expect(requestPromise).rejects.toThrow();
       await vi.runAllTimersAsync();
+    });
+
+    it('rejects and clears the pending timer when publish throws', async () => {
+      vi.mocked(channel.publish).mockImplementation(() => {
+        throw new Error('channel is closed');
+      });
+
+      const requestPromise = client.request(
+        'test.exchange',
+        'test.routing.key',
+        { data: 'request' },
+        { correlationId: 'corr-publish-throw' },
+      );
+
+      await expect(requestPromise).rejects.toBeInstanceOf(RpcUnavailableError);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not delay a reply behind the drain wait', async () => {
+      vi.mocked(channel.publish).mockReturnValue(false);
+
+      const requestPromise = client.request(
+        'test.exchange',
+        'test.routing.key',
+        { data: 'request' },
+        { correlationId: 'corr-fast' },
+      );
+
+      consumeCallback(createMockReply('corr-fast', { result: 'fast' }));
+      await expect(requestPromise).resolves.toBe('fast');
+
+      // Let the shared drain wait settle so no fake timer outlives the test.
+      channel.emit('drain');
+    });
+
+    it('waits for drain before publishing the next request', async () => {
+      vi.mocked(channel.publish)
+        .mockReturnValueOnce(false)
+        .mockReturnValue(true);
+
+      const first = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'one' },
+        { correlationId: 'corr-first' },
+      );
+      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      await expect(first).resolves.toBe('first');
+      expect(channel.publish).toHaveBeenCalledTimes(1);
+
+      const second = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'two' },
+        { correlationId: 'corr-second' },
+      );
+      expect(channel.publish).toHaveBeenCalledTimes(1);
+
+      channel.emit('drain');
+      await flushMicrotasks();
+      expect(channel.publish).toHaveBeenCalledTimes(2);
+
+      consumeCallback(createMockReply('corr-second', { result: 'second' }));
+      await expect(second).resolves.toBe('second');
+    });
+
+    it('rejects waiting requests with RpcBackpressureError when the channel never drains', async () => {
+      client = new RpcClient(channel, 5000, 100);
+      await client.start();
+      vi.mocked(channel.publish).mockReturnValue(false);
+
+      const first = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'one' },
+        { correlationId: 'corr-first' },
+      );
+      const second = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'two' },
+        { correlationId: 'corr-second' },
+      );
+      const assertion = expect(second).rejects.toBeInstanceOf(
+        RpcBackpressureError,
+      );
+
+      await vi.advanceTimersByTimeAsync(100);
+      await assertion;
+
+      // The first message was already buffered and still answers normally.
+      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      await expect(first).resolves.toBe('first');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('shares one drain wait across concurrent requests', async () => {
+      vi.mocked(channel.publish)
+        .mockReturnValueOnce(false)
+        .mockReturnValue(true);
+
+      const first = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'one' },
+        { correlationId: 'corr-one' },
+      );
+      const second = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'two' },
+        { correlationId: 'corr-two' },
+      );
+      const third = client.request(
+        'test.exchange',
+        'key3',
+        { data: 'three' },
+        { correlationId: 'corr-three' },
+      );
+
+      expect(channel.publish).toHaveBeenCalledTimes(1);
+      expect(channel.listenerCount('drain')).toBe(1);
+
+      channel.emit('drain');
+      await flushMicrotasks();
+      expect(channel.publish).toHaveBeenCalledTimes(3);
+
+      consumeCallback(createMockReply('corr-one', { result: 'one' }));
+      consumeCallback(createMockReply('corr-two', { result: 'two' }));
+      consumeCallback(createMockReply('corr-three', { result: 'three' }));
+
+      await expect(first).resolves.toBe('one');
+      await expect(second).resolves.toBe('two');
+      await expect(third).resolves.toBe('three');
+    });
+
+    it('rejects with RpcUnavailableError when the channel closes while waiting to publish', async () => {
+      vi.mocked(channel.publish).mockReturnValue(false);
+
+      const first = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'one' },
+        { correlationId: 'corr-first' },
+      );
+      const second = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'two' },
+        { correlationId: 'corr-second' },
+      );
+      const assertion = expect(second).rejects.toBeInstanceOf(
+        RpcUnavailableError,
+      );
+
+      channel.emit('close');
+      await assertion;
+      expect(channel.publish).toHaveBeenCalledTimes(1);
+
+      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      await expect(first).resolves.toBe('first');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('times out a waiting request when its deadline passes before drain', async () => {
+      client = new RpcClient(channel, 5000);
+      await client.start();
+      vi.mocked(channel.publish).mockReturnValue(false);
+
+      const first = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'one' },
+        { correlationId: 'corr-first' },
+      );
+      const second = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'two' },
+        { correlationId: 'corr-second', timeoutMs: 50 },
+      );
+      const assertion = expect(second).rejects.toBeInstanceOf(RpcTimeoutError);
+
+      await vi.advanceTimersByTimeAsync(50);
+      await assertion;
+
+      channel.emit('drain');
+      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      await expect(first).resolves.toBe('first');
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });
