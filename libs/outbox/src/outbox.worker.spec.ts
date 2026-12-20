@@ -3,13 +3,18 @@ import type { EventEnvelope } from '@bkdash/contracts';
 import type { RawSqlClient } from './client.js';
 import {
   DEFAULT_CLAIM_LEASE_MS,
+  MAX_BATCH_SIZE,
+  MAX_PUBLISH_CONCURRENCY,
   OutboxWorker,
   type OutboxPublisher,
   type OutboxWorkerOptions,
 } from './outbox.worker.js';
+import type { OutboxWakeupSource } from './wakeup.js';
 
 interface RowState {
   id: string;
+  aggregate_type: string;
+  aggregate_id: string;
   type: string;
   version: number;
   payload: Record<string, unknown>;
@@ -50,6 +55,8 @@ function makeFakeDb() {
     }
     return claimed.map((row) => ({
       id: row.id,
+      aggregate_type: row.aggregate_type,
+      aggregate_id: row.aggregate_id,
       type: row.type,
       version: row.version,
       payload: structuredClone(row.payload),
@@ -144,10 +151,12 @@ function makePublisher(): {
   return { publisher, published, refuser };
 }
 
-function rows(fixture: Partial<RowState> = {}): Omit<RowState, 'id'> &
-  Pick<RowState, 'id'> {
+function rows(fixture: Partial<RowState> = {}): RowState {
+  const id = fixture.id ?? '01a19104-8651-78a5-bbd6-dc8a35ffadb0';
   return {
-    id: '01a19104-8651-78a5-bbd6-dc8a35ffadb0',
+    id,
+    aggregate_type: 'Document',
+    aggregate_id: id,
     type: 't.unit.event-created.v1',
     version: 1,
     payload: { amountBase: '7500000' },
@@ -158,6 +167,31 @@ function rows(fixture: Partial<RowState> = {}): Omit<RowState, 'id'> &
     published_at: null,
     last_error: null,
     ...fixture,
+  };
+}
+
+function makeFakeWakeup(): {
+  source: OutboxWakeupSource;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+  fire: () => void;
+  fail: (error: unknown) => void;
+} {
+  let onWake: (() => void) | undefined;
+  let onError: ((error: unknown) => void) | undefined;
+  const start = vi.fn(
+    (wake: () => void, error?: (err: unknown) => void): void => {
+      onWake = wake;
+      onError = error;
+    },
+  );
+  const stop = vi.fn(async (): Promise<void> => undefined);
+  return {
+    source: { start, stop },
+    start,
+    stop,
+    fire: () => onWake?.(),
+    fail: (error) => onError?.(error),
   };
 }
 
@@ -214,6 +248,123 @@ describe('OutboxWorker.drainOnce', () => {
     }
   });
 
+  it('validates batch size, poll cadence and publish concurrency bounds', () => {
+    const db = makeFakeDb();
+    const publisher = makePublisher().publisher;
+    for (const batchSize of [0, -1, 1.5, Number.NaN, MAX_BATCH_SIZE + 1]) {
+      expect(() => makeWorker(db, publisher, { batchSize })).toThrow(
+        /batchSize/,
+      );
+    }
+    for (const batchSize of [1, MAX_BATCH_SIZE]) {
+      expect(() =>
+        makeWorker(db, publisher, { batchSize }),
+      ).not.toThrow();
+    }
+    for (const publishConcurrency of [
+      0,
+      1.5,
+      Number.NaN,
+      MAX_PUBLISH_CONCURRENCY + 1,
+    ]) {
+      expect(() =>
+        makeWorker(db, publisher, { publishConcurrency }),
+      ).toThrow(/publishConcurrency/);
+    }
+    for (const pollIntervalMs of [0, -1, 1.5, Number.NaN]) {
+      expect(() => makeWorker(db, publisher, { pollIntervalMs })).toThrow(
+        /pollIntervalMs/,
+      );
+    }
+    expect(() =>
+      makeWorker(db, publisher, {
+        pollIntervalMs: 100,
+        maxPollIntervalMs: 50,
+      }),
+    ).toThrow(/maxPollIntervalMs/);
+  });
+
+  it('publishes distinct aggregates concurrently up to publishConcurrency', async () => {
+    const db = makeFakeDb();
+    const base = Date.parse('2026-11-02T09:00:00.000Z');
+    for (let i = 0; i < 5; i++) {
+      db.rows.push(
+        rows({
+          id: `01a19104-8651-78a5-bbd6-dc8a35ffadb${i}`,
+          occurred_at: new Date(base + i),
+        }),
+      );
+    }
+    let active = 0;
+    let maxActive = 0;
+    const publish = vi.fn(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active -= 1;
+    });
+
+    await makeWorker(db, { publish }, { publishConcurrency: 2 }).drainOnce();
+
+    expect(publish).toHaveBeenCalledTimes(5);
+    expect(maxActive).toBe(2);
+    expect(active).toBe(0);
+    expect(db.rows.every((row) => row.published_at !== null)).toBe(true);
+  });
+
+  it('keeps rows of one aggregate sequential in occurred_at order', async () => {
+    const db = makeFakeDb();
+    const base = Date.parse('2026-11-02T09:00:00.000Z');
+    const aggregateId = '01a19104-8651-78a5-bbd6-dc8a35ffadb0';
+    const ids = [
+      `01a19104-8651-78a5-bbd6-dc8a35ffadb${1}`,
+      `01a19104-8651-78a5-bbd6-dc8a35ffadb${2}`,
+      `01a19104-8651-78a5-bbd6-dc8a35ffadb${3}`,
+    ];
+    // Inserted out of order: the claim sorts by occurred_at.
+    db.rows.push(
+      rows({
+        id: ids[2],
+        aggregate_id: aggregateId,
+        occurred_at: new Date(base + 2_000),
+      }),
+      rows({
+        id: ids[0],
+        aggregate_id: aggregateId,
+        occurred_at: new Date(base),
+      }),
+      rows({
+        id: ids[1],
+        aggregate_id: aggregateId,
+        occurred_at: new Date(base + 1_000),
+      }),
+    );
+    const started: string[] = [];
+    const gates: Array<() => void> = [];
+    const publish = vi.fn(async (envelope: EventEnvelope) => {
+      started.push(envelope.id);
+      if (started.length < 3) {
+        await new Promise<void>((resolve) => gates.push(resolve));
+      }
+    });
+
+    const draining = makeWorker(db, { publish }).drainOnce();
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+    expect(started[0]).toBe(ids[0]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toHaveLength(1); // the same aggregate waits for the confirm
+    gates.shift()?.();
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(started[1]).toBe(ids[1]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toHaveLength(2);
+    gates.shift()?.();
+    await vi.waitFor(() => expect(started).toHaveLength(3));
+    expect(started[2]).toBe(ids[2]);
+    await draining;
+    expect(db.rows.every((row) => row.published_at !== null)).toBe(true);
+  });
+
   it('maps snake_case rows to envelopes', async () => {
     const db = makeFakeDb();
     db.rows.push(
@@ -260,7 +411,7 @@ describe('OutboxWorker.drainOnce', () => {
     const worker = makeWorker(db, { publish }, { claimLeaseMs: 60_000 });
 
     const draining = worker.drainOnce();
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
     expect(
       db.updates.some((update) => update.query.includes('published_at = now()')),
     ).toBe(false);
@@ -542,5 +693,127 @@ describe('OutboxWorker loop', () => {
     await vi.waitFor(() => expect(onError).toHaveBeenCalled());
     await worker.stop();
     expect(String(onError.mock.calls[0][0])).toContain('connection dead');
+  });
+
+  it('wakes immediately on a wakeup source and stops the source on stop()', async () => {
+    const db = makeFakeDb();
+    const fakeWakeup = makeFakeWakeup();
+    const worker = makeWorker(db, makePublisher().publisher, {
+      wakeup: fakeWakeup.source,
+      pollIntervalMs: 60_000,
+      maxPollIntervalMs: 60_000,
+    });
+
+    worker.start();
+    try {
+      expect(fakeWakeup.start).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(db.claims).toHaveLength(1));
+      db.rows.push(rows());
+      fakeWakeup.fire();
+      // The safety poll is 60 s away; only the notification can wake it now.
+      await vi.waitFor(
+        () => expect(db.rows[0].published_at).not.toBeNull(),
+        { timeout: 500 },
+      );
+    } finally {
+      await worker.stop();
+    }
+    expect(fakeWakeup.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('backs off the idle safety poll and resets it on a wakeup', async () => {
+    vi.useFakeTimers();
+    const db = makeFakeDb();
+    const fakeWakeup = makeFakeWakeup();
+    const worker = makeWorker(db, makePublisher().publisher, {
+      wakeup: fakeWakeup.source,
+      pollIntervalMs: 20,
+      maxPollIntervalMs: 80,
+    });
+    try {
+      worker.start();
+      await vi.advanceTimersByTimeAsync(0); // t=0: immediate empty drain
+      expect(db.claims).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(19);
+      expect(db.claims).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1); // t=20: delay 20
+      expect(db.claims).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(39);
+      expect(db.claims).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1); // t=60: delay 40
+      expect(db.claims).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(79);
+      expect(db.claims).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1); // t=140: delay 80 (capped)
+      expect(db.claims).toHaveLength(4);
+
+      db.rows.push(rows());
+      fakeWakeup.fire();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(db.rows[0].published_at).not.toBeNull();
+      const claimsAfterWork = db.claims.length;
+      expect(claimsAfterWork).toBe(5);
+
+      // Work resets the safety poll to its base interval (20 ms), not 80 ms.
+      await vi.advanceTimersByTimeAsync(19);
+      expect(db.claims).toHaveLength(5);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(db.claims).toHaveLength(6);
+    } finally {
+      await worker.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('wakes for a failed row retry before the safety poll', async () => {
+    const db = makeFakeDb();
+    db.rows.push(rows());
+    // The fake DB's clock is frozen; keep it past every host-clock retry date.
+    db.setNow(Date.now() + 60_000);
+    const fake = makePublisher();
+    fake.refuser.refusals = 1;
+    const worker = makeWorker(db, fake.publisher, {
+      wakeup: makeFakeWakeup().source,
+      pollIntervalMs: 60_000,
+      maxPollIntervalMs: 60_000,
+      backoffDelaysMs: [30, 300],
+    });
+
+    worker.start();
+    try {
+      await vi.waitFor(() => expect(db.rows[0].attempts).toBe(1));
+      await vi.waitFor(
+        () => expect(db.rows[0].published_at).not.toBeNull(),
+        { timeout: 1_000 },
+      );
+    } finally {
+      await worker.stop();
+    }
+    expect(fake.publisher.publish).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a failing wakeup start and still polls', async () => {
+    const db = makeFakeDb();
+    const onError = vi.fn();
+    const source: OutboxWakeupSource = {
+      start: () => {
+        throw new Error('listen unavailable');
+      },
+      stop: vi.fn(async () => undefined),
+    };
+    const worker = makeWorker(db, makePublisher().publisher, {
+      wakeup: source,
+      pollIntervalMs: 20,
+      onError,
+    });
+
+    worker.start();
+    try {
+      await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+      expect(String(onError.mock.calls[0][0])).toContain('listen unavailable');
+      await vi.waitFor(() => expect(db.claims.length).toBeGreaterThanOrEqual(1));
+    } finally {
+      await worker.stop();
+    }
   });
 });

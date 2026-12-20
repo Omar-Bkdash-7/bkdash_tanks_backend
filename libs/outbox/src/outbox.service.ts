@@ -1,5 +1,6 @@
 import { eventEnvelopeSchema, type EventEnvelope } from '@bkdash/contracts';
 import type { RawSqlClient } from './client.js';
+import { OUTBOX_NOTIFY_CHANNEL } from './wakeup.js';
 
 /**
  * Transactional outbox (docs/design/16-libs.md "outbox",
@@ -12,7 +13,9 @@ import type { RawSqlClient } from './client.js';
  * at-least-once publish dedupes naturally via the message id.
  *
  * The row is later picked up by {@link OutboxWorker} and published to
- * `bkdash.events`.
+ * `bkdash.events`. The INSERT also calls `pg_notify` on
+ * {@link OUTBOX_NOTIFY_CHANNEL}: Postgres delivers that notification only if
+ * the business transaction commits, waking the worker on the same database.
  */
 
 export interface OutboxScope {
@@ -30,10 +33,14 @@ export interface OutboxRowHeaders {
 }
 
 const INSERT_SQL = `
-INSERT INTO outbox_events
-  (id, aggregate_type, aggregate_id, type, version, payload, headers, occurred_at)
-VALUES
-  ($1::uuid, $2::varchar, $3::uuid, $4::varchar, $5::int, $6::jsonb, $7::jsonb, $8::timestamptz)
+WITH inserted AS (
+  INSERT INTO outbox_events
+    (id, aggregate_type, aggregate_id, type, version, payload, headers, occurred_at)
+  VALUES
+    ($1::uuid, $2::varchar, $3::uuid, $4::varchar, $5::int, $6::jsonb, $7::jsonb, $8::timestamptz)
+  RETURNING id
+)
+SELECT pg_notify($9::text, '') FROM inserted
 `.trim();
 
 /** Small schema guard for the non-envelope scope fields of {@link OutboxScope}. */
@@ -90,6 +97,7 @@ export class OutboxService {
       JSON.stringify(event.data),
       JSON.stringify(headers),
       event.occurredAt,
+      OUTBOX_NOTIFY_CHANNEL,
     );
     if (Number(inserted) !== 1) {
       throw new Error(

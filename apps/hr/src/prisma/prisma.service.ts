@@ -29,7 +29,9 @@ export class PrismaService
   private readonly pool: pg.Pool;
 
   constructor(
-    @Inject(PRISMA_CONNECTION_STRING) connectionString: string,
+    /** Connection string for auxiliary Postgres sessions (outbox LISTEN). */
+    @Inject(PRISMA_CONNECTION_STRING)
+    readonly connectionString: string,
   ) {
     if (!connectionString) {
       throw new Error(

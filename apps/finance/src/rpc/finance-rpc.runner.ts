@@ -33,7 +33,11 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import type { ChannelModel } from 'amqplib';
 import type { Logger as PinoLogger } from 'pino';
 import { AccountsService } from '../accounts/accounts.service.js';
@@ -173,9 +177,13 @@ export class FinanceRpcRunner {
     await setupTopology(eventsChannel, { bindings: [] });
 
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {

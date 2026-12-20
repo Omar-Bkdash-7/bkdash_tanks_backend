@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (amended 2026-12-20 for backend reliability audit item 1.3)
 
 ## Context
 
@@ -60,55 +60,103 @@ domain services with zero Prisma dependency.
   (03-common-tables.md); the INSERT uses explicit casts
   (`$1::uuid … $6::jsonb $7::jsonb $8::timestamptz`) and insists the statement
   affected **exactly 1 row**.
+- The INSERT is wrapped in a data-modifying CTE that also calls
+  `pg_notify('bkdash_outbox_events', '')` for the inserted row:
+  `WITH inserted AS (INSERT ... RETURNING id) SELECT pg_notify($9::text, '') FROM inserted`.
+  `NOTIFY` is transactional in Postgres: delivery happens only on commit and
+  is discarded on rollback, so a wakeup never exposes an uncommitted row. The
+  channel is a bind parameter (`$9`), never interpolated text, and the CTE
+  still returns row count 1 to the exactly-once guard.
 
-### 3. `OutboxWorker` — one interactive transaction per batch, publish-with-confirm then mark
+### 3. `OutboxWorker` — event-driven wakeups, leased claims and parallel confirms
 
-The worker polls (default **1 s**, first drain immediately; the sleep is
-sliced ≤ 25 ms so `stop()` is snappy; `stop()` is graceful — it awaits the
-in-flight drain; broken transactions (connection death) surface through
-`onError` and polling continues). Each drain is one `$transaction`
-(`maxWait: 5 s, timeout: 30 s` — the Prisma ITX ceiling for this lib):
+*Amended for audit 1.3: the original worker held one interactive transaction
+and row locks across broker confirms. That coupled database connections and
+locks to broker latency; the worker now leases rows with one short statement,
+publishes outside any transaction and wakes on Postgres `LISTEN`/`NOTIFY`.*
+
+**Wakeups and safety poll.** The worker accepts an optional
+`OutboxWakeupSource`. Production wiring (`PostgresOutboxWakeup`, constructed
+in all seven outbox runners from the service's own `PrismaService.connectionString`)
+opens one dedicated `pg.Client`, runs `LISTEN bkdash_outbox_events`, and calls
+the worker on matching `notification` events. Listener connection failures and
+unexpected ends are reported through `onError` and reconnect with exponential
+backoff (1 s base, 30 s cap, reset after a successful `LISTEN`); each
+successful `LISTEN` triggers one catch-up wake for rows committed while the
+listener was down. `stop()` clears timers and caps `client.end()` at 1 s.
+`start()` never blocks or throws for a failed listener; polling continues.
+
+The worker still runs a safety poll so a missed notification or direct SQL
+insert cannot strand a row. When a wakeup source is configured, idle empty
+drains back off exponentially from `pollIntervalMs` (default 1 s) up to
+`maxPollIntervalMs` (default 30 s); any work, notification or retry resets the
+backoff. Without a wakeup source the poll stays at `pollIntervalMs` (constant
+polling is the only latency bound). A notification that arrives during a drain
+starts the next drain immediately. After a **full** batch the loop yields once
+with `setImmediate` and claims again immediately, so a backlog drains without
+sleeping through the poll interval.
+
+**Short-lived claims.** Each drain claims due rows in one statement (an
+implicit single-statement transaction — no `$transaction`, and no database
+transaction or row lock is held across broker confirms):
 
 ```sql
-SELECT id, type, version, payload, headers, occurred_at, attempts
-FROM outbox_events
-WHERE published_at IS NULL
-  AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-ORDER BY occurred_at
-LIMIT $1
-FOR UPDATE SKIP LOCKED
+WITH due AS (
+  SELECT id
+  FROM outbox_events
+  WHERE published_at IS NULL
+    AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+  ORDER BY occurred_at
+  LIMIT $1
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox_events AS claimed
+SET next_attempt_at = $2::timestamptz
+FROM due
+WHERE claimed.id = due.id
+RETURNING claimed.id, claimed.aggregate_type, claimed.aggregate_id,
+          claimed.type, claimed.version, claimed.payload, claimed.headers,
+          claimed.occurred_at, claimed.attempts
 ```
 
-per locked row: **publish → await broker confirm → `UPDATE … published_at =
-now(), last_error = NULL`**; on failure the **same transaction** records
-`attempts = attempts + 1`, `next_attempt_at = host clock + ladder[step]`,
-`last_error = reason` and the loop moves on to the next row.
+- `next_attempt_at` doubles as the claim lease deadline
+  (`claimLeaseMs`, default 30 s). While leased the row is invisible to other
+  workers; a crash releases it only when the lease expires. An expired-lease
+  redelivery is safe because consumers are idempotent (§4).
+- Completion and failure updates are **lease-fenced**: they require
+  `published_at IS NULL AND next_attempt_at = $leaseUntil`. A worker whose
+  broker round-trip outlived its lease cannot overwrite a newer claim or a
+  newer publication.
+- `batchSize` is validated as `1..200` (default 50); claim SQL order is
+  restored by sorting on `occurred_at` after `RETURNING` (which has no defined
+  order).
+- Rows are mapped through explicit snake_case mapping plus
+  `eventEnvelopeSchema.parse`; the `producer` is the first segment of `type`.
+  A corrupted row goes through the failure path instead of killing the batch.
 
-The load-bearing points:
+**Parallel confirms.** Claimed rows are grouped by `(aggregate_type,
+aggregate_id)`. Rows of one aggregate confirm sequentially in `occurred_at`
+order (preserving causal order); up to `publishConcurrency` distinct aggregate
+groups (default 8, validated `1..32`) may be in flight at once. Each row is
+published with confirm first and marked published second: a crash between the
+two is safe (redelivery after the lease; consumers dedupe). On failure the
+worker increments `attempts`, records `last_error`, and sets `next_attempt_at`
+to the host clock plus the backoff ladder **5 s, 30 s, 5 min, 30 min, 2 h**
+(clamped, test-configurable). The loop always sleeps at most until the
+earliest retry deadline, even when the safety poll has backed off.
 
-- **Row locks are held across the broker round-trips by design.** That is what
-  makes "two workers never publish the same row at once" true (`FOR UPDATE
-  SKIP LOCKED` lets the competing worker skip rather than block — verified:
-  24 rows, two workers, exactly 24 distinct deliveries). Batches stay **small**
-  (default 50) to keep that window and the transaction bounded.
-- **Publish before mark; a crash between the two is safe** — the unpublished
-  row is picked up after restart and the double delivery is removed by the
-  idempotent consumer (§4). At-least-once end to end, at-most-once at each
-  consumer.
-- **`attempts` counts failures** (a success does not increment), which keeps
-  `attempts` a semantically clean "consecutive failures" counter for ops.
-- Backoff ladder **5 s, 30 s, 5 min, 30 min, 2 h** indexed by
-  `min(attempts, ladder.length - 1)` (clamped); test-configurable.
-- `next_attempt_at` is computed from the **host clock**; the Postgres clock
-  only filters due rows (`next_attempt_at <= now()`). A small host/DB clock
-  skew therefore shifts retries by the skew only.
-- Rows map back to envelopes through **explicit snake_case mapping** plus a
-  full `eventEnvelopeSchema.parse` — the `producer` is the first segment of
-  `type` (parseEventName). A corrupted row goes through the failure path
-  (recorded in `last_error`) instead of killing the batch.
-- The publisher is structural `{ publish(envelope): Promise<void> }` —
-  M0.7.1's confirm-awaiting `EventPublisher` fits unchanged; the worker itself
-  has no amqplib dependency.
+Load-bearing invariants now:
+
+- A single statement leases rows; concurrent workers never claim the same row
+  while its lease is live (`FOR UPDATE SKIP LOCKED` + `next_attempt_at`), and
+  each row is confirmed and marked by at most one live lease.
+- No connection, transaction or lock waits on the broker. The trade-off is
+  at-least-once publish after lease expiry/crash, absorbed by idempotent
+  consumers.
+- `attempts` counts failures only; `next_attempt_at` uses the host clock while
+  Postgres `now()` only filters due rows.
+- `stop()` wakes a sleeping loop, stops the wakeup source, lets the in-flight
+  drain finish and waits for the loop to exit.
 
 ### 4. `IdempotentConsumer` — dedupe insert and effect in one transaction
 
@@ -166,9 +214,17 @@ publishes.
 - Consumers that must apply exactly once extend `IdempotentConsumer` with a
   **stable consumerName** (changing it silently dedupes from scratch — treat
   it as part of the API surface).
-- The poll transaction holds row locks across broker round-trips: keep batches
-  small, one worker per service instance, and don't add slow work into the
-  loop beyond publishing.
+- The worker never holds a transaction or row lock across broker confirms:
+  claims are short `FOR UPDATE SKIP LOCKED` statements with a lease deadline,
+  confirms are bounded parallel across aggregates, and retries/expired leases
+  guarantee at-least-once publish. Duplicates are expected and handled by the
+  idempotent consumers.
+- Each outbox service runs one dedicated Postgres `LISTEN` connection per
+  worker; notifications only wake workers on the same database, and a missed
+  notification is covered by the backed-off safety poll.
+- Outbox runners accept the database URL via `PrismaService.connectionString`;
+  without a wakeup source (tests/manual callers) the worker polls at
+  `pollIntervalMs`.
 - `processed_messages` (and `outbox_events` without a retention job) grow
   unbounded — retention/cleanup is deferred to an ops milestone; the partial
   index keeps `outbox_events` scans cheap meanwhile.

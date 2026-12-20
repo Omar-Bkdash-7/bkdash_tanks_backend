@@ -15,7 +15,11 @@ import {
   OTP_SEND_COMMAND,
   newEventId,
 } from '@bkdash/contracts';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import {
   EventPublisher,
   MessagingSupervisor,
@@ -229,9 +233,13 @@ export class AuthRpcRunner {
     });
     await setupTopology(eventsChannel, { bindings: [] });
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {

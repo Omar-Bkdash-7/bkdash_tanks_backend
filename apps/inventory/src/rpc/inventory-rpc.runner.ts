@@ -29,7 +29,11 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import { PurchaseInvoiceConsumer } from '../consumers/purchase-invoice.consumer.js';
 import { ProductionRunConsumer } from '../consumers/production-run.consumer.js';
 import { SalesConsumer } from '../consumers/sales.consumer.js';
@@ -206,9 +210,13 @@ export class InventoryRpcRunner {
     eventConsumers.push(salesConsumer);
     await salesConsumer.start();
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {
