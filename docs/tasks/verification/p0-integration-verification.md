@@ -33,7 +33,7 @@ New on this branch:
 | `npm run typecheck` | pass |
 | `npm run lint` | 0 warnings / 0 errors, 525 files |
 | `npm test` | **700 passed, 1 skipped** (91 files) |
-| `OPENAPI_OUT=… openapi.generate` | pass — 150 operations, 153 named models, 0 inline bodies, 0 dangling `$ref`, every route documented, `Idempotency-Key`/error-envelope gates green |
+| `OPENAPI_OUT=… openapi.generate` | pass — current snapshot (2026-12-20, task 1.11): 153 operations over 116 paths, 154 named components, 0 inline bodies, 0 dangling `$ref`, every route documented, `Idempotency-Key`/error-envelope gates green |
 | `npx @redocly/cli@2.87.0 lint` | 0 errors, 1 warning (the `localhost` server entry — P0.9) |
 
 ## What P0 still lacks, stated plainly
@@ -48,7 +48,7 @@ New on this branch:
   runs. The manifests it implies (overlay, seeded role accounts, guarded OTP
   retrieval, reset CronJob, smoke script, runbook) are designed but not written,
   because they would be unverifiable YAML until those inputs exist.
-- **P0.7 push** — deferred by the task itself; not implemented, as instructed.
+- **P0.7 push** — implemented in task 1.11; see `p0.7-verification.md`.
 
 ## Not checked
 
