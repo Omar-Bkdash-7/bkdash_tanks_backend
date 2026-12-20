@@ -430,20 +430,26 @@ export class UserAdminRpcHandlers {
           status: 'ACTIVE',
           permissions: { some: { permission: message.permission } },
         },
-        select: { email: true },
+        select: { id: true, email: true, locale: true },
       }),
       this.prisma.user.findMany({
         where: { role: 'ADMIN', status: 'ACTIVE' },
-        select: { email: true },
+        select: { id: true, email: true, locale: true },
       }),
     ]);
+    const users = [...staff, ...admins]
+      .map((user) => ({
+        userId: user.id,
+        email: user.email,
+        locale: user.locale,
+      }))
+      .sort((a, b) => a.email.localeCompare(b.email));
 
     return {
       ok: true,
       permission: message.permission,
-      emails: [...staff, ...admins]
-        .map((user) => user.email)
-        .sort((a, b) => a.localeCompare(b)),
+      emails: users.map((user) => user.email),
+      users,
     };
   }
 

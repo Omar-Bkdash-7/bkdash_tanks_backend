@@ -27,6 +27,7 @@ import type { GatewayRuntimeConfig } from './gateway-runtime.config.js';
 import { AppController } from './app.controller.js';
 import { ConfigController } from './config/config.controller.js';
 import { AuthController } from './identity/auth.controller.js';
+import { DevicesController } from './devices/devices.controller.js';
 import { AuthRpcClient } from './identity/auth-rpc.client.js';
 import { UsersController } from './identity/users.controller.js';
 import { DomainRpcClient } from './domain/domain-rpc.client.js';
@@ -324,6 +325,7 @@ export class AppModule implements NestModule {
         AppController,
         ConfigController,
         AuthController,
+        DevicesController,
         UsersController,
         CategoriesController,
         ItemsController,

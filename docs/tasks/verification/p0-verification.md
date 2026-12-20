@@ -25,13 +25,13 @@ missing before the merge. Read the verdict table first, then the update.
 | P0.4 — config and version endpoint | **done as scoped** | strong ETag/304, config-owned money and pagination scales, and `auth.otpResendIntervalSeconds` published and consumed by mobile. Fields with no consumer are deliberately deferred. |
 | P0.5 — customer order hardening | **done** | privileged order fields are refused with `422 forbidden_field`, `/me` carries `provisioning`, and the per-state `/me/*` matrix is published and tested. |
 | P0.6 — read models | **implemented, evidence gaps** | expenses, transfers, customer exposure and receivables aging are in the contract; expenses/transfers have e2e, exposure/aging do not, and no `EXPLAIN` was recorded. The optional `/me` invoice/payment history was not added. |
-| P0.7 — push channel | **not implemented** | no device registry or push provider. The gate is explicitly deferred/optional. |
+| P0.7 — push channel | **done** (2026-12-20, task 1.11) | `POST /v1/devices`, `DELETE /v1/devices/{id}`, notification `devices` registry, Firebase Admin sender (conditional on credentials), fake-provider tests and no-PII payload guard. See `p0.7-verification.md`. |
 | P0.8 — customer account deletion | **done** | `DELETE /v1/me`, anonymisation, full session revocation, ledger retention and both refusals are covered by unit, integration and e2e tests, all green in #47. |
 | P0.9 — staging for mobile | **partial — code exists, acceptance missing** | staging overlay, host/TLS replacements, render gate, smoke script and runbook exist. No nightly reset, no seeded role accounts or demo data, the smoke does not cover every role/state or `/v1/auth/me`, CI still accepts the default `staging.example.invalid` host, and nothing has run against a real stage. |
 
-P0.2, P0.4, P0.5 and P0.8 are done. P0.3 and P0.6 are implemented but need the
-listed evidence before they can be called fully verified. P0.1 and P0.9 remain
-open; P0.7 is deferred/optional.
+P0.2, P0.4, P0.5, P0.7 and P0.8 are done. P0.3 and P0.6 are implemented but
+need the listed evidence before they can be called fully verified. P0.1 and
+P0.9 remain open.
 
 ## Post-#47 update
 
@@ -273,9 +273,9 @@ the lists, and the customer app has no invoice/payment history.
 
 ## P0.7 — push notification channel
 
-No `/v1/devices` route, no device registry model, and no push provider or
-sender exist. The gate is marked deferred/optional in the plan, so this is a
-recorded non-start rather than a regression.
+Implemented in task 1.11 (2026-12-20); evidence is in
+[`p0.7-verification.md`](p0.7-verification.md). The pre-#47 audit below records
+the gap this work closed.
 
 ## P0.8 — customer account deletion
 
@@ -403,5 +403,5 @@ accepting connections; the same source and commands were used.
    role/demo seeding; deterministic OTP through the staging mailbox; extend the
    smoke to every role/state and `/v1/auth/me`; reject the default host in CI;
    then deploy and walk a real stage.
-5. P0.7 remains deferred/optional; do not implement it without an explicit
-   product decision.
+5. P0.7 is implemented (task 1.11); mobile client registration remains a
+   frontend follow-up.

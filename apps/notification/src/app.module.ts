@@ -11,6 +11,7 @@ import {
   type Provider,
 } from '@nestjs/common';
 import { LOGGER } from '@bkdash/common';
+import { INVENTORY_MOVEMENTS_REJECTED_EVENT } from '@bkdash/contracts';
 import {
   CorrelationIdMiddleware,
   ConfigModule,
@@ -19,7 +20,11 @@ import {
   MetricsModule,
   type AppConfig,
 } from '@bkdash/common';
-import { FirebaseModule, type FirebaseConfig } from '@bkdash/firebase';
+import {
+  FirebaseModule,
+  FirebaseService,
+  type FirebaseConfig,
+} from '@bkdash/firebase';
 import {
   MessagingSupervisor,
   RpcClient,
@@ -40,6 +45,16 @@ import {
 } from './otp-command/otp-command.consumer.js';
 import { SalesEventsConsumer } from './events/sales-events.consumer.js';
 import { AuthStaffRecipients } from './events/staff-recipients.js';
+import { DeviceService } from './devices/device.service.js';
+import {
+  DEVICE_RPC_RABBIT_URL,
+  NotificationRpcRunner,
+} from './devices/device-rpc.runner.js';
+import {
+  DisabledPushSender,
+  FirebasePushSender,
+  PUSH_SENDER,
+} from './push/push-sender.js';
 
 /** DI token carrying the validated notification environment. */
 export const NOTIFICATION_CONFIG = Symbol('bkdash.notification.config');
@@ -187,7 +202,12 @@ export class SalesEventsRunner
         {
           consumer: 'notification',
           producer: 'sales',
-          patterns: [...SalesEventsConsumer.patterns],
+          patterns: [...SalesEventsConsumer.salesPatterns],
+        },
+        {
+          consumer: 'notification',
+          producer: 'inventory',
+          patterns: [INVENTORY_MOVEMENTS_REJECTED_EVENT],
         },
       ],
     });
@@ -275,6 +295,7 @@ export class AppModule implements NestModule {
             }),
           inject: [NOTIFICATION_CONFIG],
         },
+        DeviceService,
         NotificationService,
       );
     }
@@ -286,8 +307,10 @@ export class AppModule implements NestModule {
       }
       providers.push(
         { provide: OTP_COMMAND_RABBIT_URL, useValue: options.rabbitUrl },
+        { provide: DEVICE_RPC_RABBIT_URL, useValue: options.rabbitUrl },
         OtpCommandRunner,
         SalesEventsRunner,
+        NotificationRpcRunner,
       );
     }
     if (options.firebase) {
@@ -296,6 +319,17 @@ export class AppModule implements NestModule {
       // no provider and no credential requirement (the notification stack's
       // opt-in pattern).
       imports.push(FirebaseModule.forRoot(options.firebase));
+      providers.push({
+        provide: PUSH_SENDER,
+        useFactory: (firebase: FirebaseService) =>
+          new FirebasePushSender(firebase),
+        inject: [FirebaseService],
+      });
+    } else {
+      providers.push({
+        provide: PUSH_SENDER,
+        useValue: new DisabledPushSender(),
+      });
     }
 
     return {

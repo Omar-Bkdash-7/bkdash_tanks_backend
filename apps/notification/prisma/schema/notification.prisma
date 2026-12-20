@@ -1,7 +1,7 @@
-// notification schema — the `notifications` delivery ledger
-// (docs/design/11-notification.md, the M1.3 table source of record). The
-// outbox and the other shared structural tables live in common.prisma
-// (synced from the repo root by `npm run prisma:sync-common`).
+// notification schema — the `notifications` delivery ledger and (P0.7) the
+// push device registry (docs/design/11-notification.md, the M1.3 table
+// source of record). The outbox and the other shared structural tables live
+// in common.prisma (synced from the repo root by `npm run prisma:sync-common`).
 //
 // Closed sets are Prisma enums; soft references are exactly the ones the
 // design leaves unmarked: notifications rows are a delivery LEDGER — they
@@ -30,6 +30,13 @@ enum NotificationStatus {
 enum Locale {
   ar
   en
+}
+
+// Mobile platform of a push registration token (P0.7).
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
 }
 
 model Notification {
@@ -71,4 +78,26 @@ model Notification {
   @@index([status, createdAt])
   @@index([toUserId])
   @@map("notifications")
+}
+
+/// P0.7 push device registry: one FCM token per row, owned by one auth user.
+/// A token is unique (the same physical install re-registering moves the row
+/// to the current user), and removing the row is the opt-out/logout path.
+/// No FK into auth: users live in another service's database.
+model Device {
+  id     String         @id @default(uuid(7)) @db.Uuid
+  userId String         @map("user_id") @db.Uuid
+  token  String         @unique @db.VarChar(512)
+  platform DevicePlatform
+  locale   Locale       @default(ar)
+
+  /// False suppresses every push to this device without forgetting its token.
+  pushEnabled Boolean @default(true) @map("push_enabled")
+
+  // <audit> columns (docs/design/02-conventions.md).
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId, pushEnabled])
+  @@map("devices")
 }

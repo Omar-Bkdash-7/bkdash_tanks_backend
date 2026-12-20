@@ -215,6 +215,7 @@ describe('sales customer accounts (cross-service)', () => {
       // This file sends no order; the staff alert has its own cross-service
       // test (M4.4).
       emails: async () => [],
+      users: async () => [],
     });
     consumers = [authEvents, salesEvents];
     consumerTags = [await authEvents.start(), await salesEvents.start()];

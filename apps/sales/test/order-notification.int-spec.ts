@@ -176,6 +176,10 @@ describe('order request alert (cross-service)', () => {
     consumer = new SalesEventsConsumer(confirmChannel, notifications, {
       emails: async (permission) =>
         permission === 'sales:write' ? [STAFF_EMAIL] : [],
+      users: async (permission) =>
+        permission === 'sales:write'
+          ? [{ userId: STAFF.userId, email: STAFF_EMAIL, locale: 'en' }]
+          : [],
     });
     consumerTag = await consumer.start();
 

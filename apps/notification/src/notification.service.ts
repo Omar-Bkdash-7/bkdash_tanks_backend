@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { LOGGER } from '@bkdash/common';
 import type { Logger } from 'pino';
 import type { Prisma } from './generated/prisma/client.js';
@@ -10,6 +10,15 @@ import {
   type TemplateName,
 } from './mail/templates.js';
 import { PrismaService } from './prisma/prisma.service.js';
+import {
+  DisabledPushSender,
+  PUSH_SENDER,
+  type PushSender,
+} from './push/push-sender.js';
+import {
+  renderPush,
+  type PushTemplateName,
+} from './push/push-templates.js';
 
 /**
  * How long an error text may be (stored or logged): SMTP errors can echo
@@ -36,6 +45,10 @@ export class NotificationService {
     private readonly mailer: Mailer,
     // pino's Logger is an interface — resolve it via the global LOGGER token.
     @Inject(LOGGER) private readonly logger: Logger,
+    // P0.7: omitted in unit tests and Firebase-less deployments (push off).
+    @Optional()
+    @Inject(PUSH_SENDER)
+    private readonly pushSender: PushSender = new DisabledPushSender(),
   ) {}
 
   /**
@@ -191,6 +204,169 @@ export class NotificationService {
         'notification.failed',
       );
       throw error instanceof Error ? error : new Error(message);
+    }
+  }
+
+  /**
+   * P0.7: sends a push to every enabled device of ONE user. The ledger row's
+   * `toAddress` is the device id (not the FCM token), so tokens never land in
+   * the ledger or logs and rotation leaves old rows readable. Devices removed
+   * or disabled are simply not selected — that IS the opt-out. Push is
+   * best-effort: a provider failure marks that device's row FAILED without
+   * blocking the e-mail channel or the source event.
+   */
+  async deliverPush(request: {
+    template: PushTemplateName;
+    userId: string;
+    params?: Record<string, unknown>;
+    /** Deep-link metadata (ids/type only); PII is rejected here. */
+    data: Record<string, string>;
+    sourceEventId?: string;
+    correlationId?: string;
+  }): Promise<void> {
+    const { template, userId, sourceEventId, correlationId } = request;
+    const params = request.params ?? {};
+    assertNoPii('params', params);
+    assertNoPii('data', request.data);
+
+    if (!this.pushSender.enabled) {
+      this.logger.info(
+        { correlationId, template },
+        'notification.push_disabled',
+      );
+      return;
+    }
+
+    const devices = await this.db.device.findMany({
+      where: { userId, pushEnabled: true },
+      select: { id: true, token: true, locale: true },
+    });
+    if (devices.length === 0) {
+      this.logger.info(
+        { correlationId, template, userId },
+        'notification.push_no_device',
+      );
+      return;
+    }
+
+    for (const device of devices) {
+      const locale = device.locale as Locale;
+      let existing: { id: string; status: string } | null = null;
+      if (sourceEventId) {
+        existing = await this.db.notification.findFirst({
+          where: {
+            channel: 'PUSH',
+            template,
+            toAddress: device.id,
+            sourceEventId,
+          },
+          select: { id: true, status: true },
+        });
+        if (existing?.status === 'SENT') {
+          this.logger.info(
+            { correlationId, template, deviceId: device.id },
+            'notification.duplicate_skipped',
+          );
+          continue;
+        }
+      }
+
+      let notificationId: string;
+      let attempts: number;
+      if (existing) {
+        const updated = await this.db.notification.update({
+          where: { id: existing.id },
+          data: {
+            attempts: { increment: 1 },
+            status: 'QUEUED',
+            lastError: null,
+          },
+          select: { id: true, attempts: true },
+        });
+        notificationId = updated.id;
+        attempts = updated.attempts;
+      } else {
+        const created = await this.db.notification.create({
+          data: {
+            channel: 'PUSH',
+            template,
+            locale,
+            toAddress: device.id,
+            toUserId: userId,
+            params: params as Prisma.InputJsonValue,
+            status: 'QUEUED',
+            attempts: 1,
+            sourceEventId,
+            correlationId,
+          },
+          select: { id: true, attempts: true },
+        });
+        notificationId = created.id;
+        attempts = created.attempts;
+      }
+
+      try {
+        const rendered = renderPush(template, locale, params);
+        const sent = await this.pushSender.send({
+          token: device.token,
+          title: rendered.title,
+          body: rendered.body,
+          data: request.data,
+        });
+        await this.db.notification.update({
+          where: { id: notificationId },
+          data: {
+            status: 'SENT',
+            sentAt: new Date(),
+            providerMessageId: sent.providerMessageId?.slice(0, 120) ?? null,
+            lastError: null,
+          },
+        });
+        this.logger.info(
+          { correlationId, template, attempts, deviceId: device.id },
+          'notification.push_sent',
+        );
+      } catch (error) {
+        const message = cap(
+          error instanceof Error ? error.message : String(error),
+        );
+        await this.db.notification.update({
+          where: { id: notificationId },
+          data: { status: 'FAILED', lastError: message },
+        });
+        this.logger.warn(
+          { correlationId, template, attempts, deviceId: device.id, err: message },
+          'notification.push_failed',
+        );
+      }
+    }
+  }
+}
+
+/** Keys whose values would put customer PII into an OS push payload. */
+const PII_KEYS = new Set([
+  'customerName',
+  'name',
+  'fullName',
+  'email',
+  'phone',
+  'address',
+  'deliveryAddress',
+  'deliveryContactName',
+  'deliveryContactPhone',
+  'contactName',
+  'token',
+]);
+
+function assertNoPii(
+  label: string,
+  record: Record<string, unknown>,
+): void {
+  for (const key of Object.keys(record)) {
+    if (PII_KEYS.has(key)) {
+      throw new Error(
+        `notification push ${label} must not contain PII field "${key}" (P0.7)`,
+      );
     }
   }
 }

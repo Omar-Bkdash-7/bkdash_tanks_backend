@@ -1,4 +1,5 @@
 export * from './finance.js';
+export * from './devices.js';
 export {
   HR_ADJUSTMENTS_CREATE_RPC,
   HR_ADJUSTMENTS_LIST_RPC,
@@ -214,6 +215,8 @@ export {
   AUTH_USER_CREATE_RPC,
   AUTH_USER_DELETE_RPC,
   AUTH_USER_SET_PERMISSIONS_RPC,
+  NOTIFICATION_DEVICE_REGISTER_RPC,
+  NOTIFICATION_DEVICE_REMOVE_RPC,
   AUTH_USER_SET_STATUS_RPC,
   AUTH_USERS_BY_PERMISSION_RPC,
   AUTH_USERS_LIST_RPC,
@@ -227,6 +230,7 @@ export {
   authUserSetStatusMessageSchema,
   authUserSetStatusResponseSchema,
   authUserSummarySchema,
+  authUserRecipientSchema,
   authUsersByPermissionMessageSchema,
   authUsersByPermissionResponseSchema,
   authUsersListMessageSchema,
@@ -248,6 +252,7 @@ export {
   type AuthUserSetStatusMessage,
   type AuthUserSetStatusResponse,
   type AuthUserSummary,
+  type AuthUserRecipient,
   type AuthUsersByPermissionMessage,
   type AuthUsersByPermissionResponse,
   type AuthUsersListMessage,

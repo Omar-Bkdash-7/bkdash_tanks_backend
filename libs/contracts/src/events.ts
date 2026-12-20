@@ -522,6 +522,10 @@ export const salesOrderConfirmedDataSchema = z
   .object({
     orderId: z.uuid(),
     customerId: z.uuid(),
+    /** The auth account behind the customer (P0.7 push, additive/optional). */
+    userId: z.uuid().optional(),
+    /** The staff-facing order number (P0.7 push, additive/optional). */
+    orderNo: z.string().min(1).max(30).optional(),
     lines: z
       .array(
         z
@@ -835,6 +839,10 @@ export const salesOrderCancelledDataSchema = z
   .object({
     orderId: z.uuid(),
     reason: z.string().nullable(),
+    /** The auth account behind the customer (P0.7 push, additive/optional). */
+    userId: z.uuid().optional(),
+    /** The staff-facing order number (P0.7 push, additive/optional). */
+    orderNo: z.string().min(1).max(30).optional(),
   })
   .strict();
 
