@@ -154,7 +154,7 @@ jobs:
           # The generated notes walk the history back to the previous tag.
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: digest-*
           merge-multiple: true
