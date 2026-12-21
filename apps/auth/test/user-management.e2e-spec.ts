@@ -613,19 +613,28 @@ describe('auth user and permission management (e2e)', () => {
       ok: boolean;
       permission?: string;
       emails?: string[];
+      users?: Array<{ userId: string; email: string; locale: string }>;
     }>('', AUTH_USERS_BY_PERMISSION_RPC, { permission: 'inventory:read' });
 
     expect(response).toEqual({
       ok: true,
       permission: 'inventory:read',
       emails: [ADMIN_EMAIL, STAFF_EMAIL].sort(), // both hold it, sorted
+      users: [
+        { userId: expect.any(String), email: ADMIN_EMAIL, locale: 'ar' },
+        { userId: expect.any(String), email: STAFF_EMAIL, locale: 'en' },
+      ],
     });
 
     const nobodyButAdmin = await rpc.request<{
       ok: boolean;
       emails?: string[];
+      users?: Array<{ userId: string; email: string; locale: string }>;
     }>('', AUTH_USERS_BY_PERMISSION_RPC, { permission: 'rates:write' });
     expect(nobodyButAdmin.emails).toEqual([ADMIN_EMAIL]);
+    expect(nobodyButAdmin.users).toEqual([
+      { userId: expect.any(String), email: ADMIN_EMAIL, locale: 'ar' },
+    ]);
   }, 30_000);
 
   it('set-permissions replaces the set; the NEXT REFRESH re-resolves it', async () => {

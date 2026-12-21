@@ -204,6 +204,7 @@ describe('auth schema + bootstrap seed (integration)', () => {
       .filter((name) => !name.endsWith('_pkey'))
       .sort();
     expect(names).toEqual([
+      'auth_events_created_at_idx',
       'auth_events_type_created_at_idx',
       'auth_events_user_id_created_at_idx',
       'refresh_tokens_expires_at_idx',

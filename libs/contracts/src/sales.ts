@@ -2108,7 +2108,7 @@ export const salesStatementResponseSchema = z.union([
        */
       csv: z.string().nullable(),
       /** Cursor for the next page, or null when this page is the last one. */
-      nextCursor: z.string().nullable(),
+      nextCursor: z.string().nullable().optional(),
     })
     .strict(),
   z

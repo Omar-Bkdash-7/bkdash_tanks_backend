@@ -24159,8 +24159,7 @@
           "entries",
           "closingBalance",
           "format",
-          "csv",
-          "nextCursor"
+          "csv"
         ],
         "additionalProperties": false
       },
