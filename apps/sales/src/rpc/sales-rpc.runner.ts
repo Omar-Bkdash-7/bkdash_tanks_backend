@@ -57,7 +57,11 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import type { ChannelModel } from 'amqplib';
 import type { Logger as PinoLogger } from 'pino';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -175,7 +179,7 @@ export class SalesRpcRunner {
     if (!timeZone) {
       throw new Error('sales: FACTORY_TIMEZONE is not configured');
     }
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error({ err: err.message }, 'sales.rpc.channel_error');
     });
@@ -337,9 +341,13 @@ export class SalesRpcRunner {
     await authEvents.start();
 
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {

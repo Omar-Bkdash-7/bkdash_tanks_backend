@@ -75,6 +75,19 @@ export const REPORT_CACHE = Symbol('bkdash.gateway.report-cache');
  */
 export const IDEMPOTENCY_STORE = Symbol('bkdash.gateway.idempotency-store');
 
+/**
+ * The short cache in front of the item list (M2.11): shared Redis in
+ * production so a write invalidates every replica's list, in-process memory
+ * in the e2e suites without Redis.
+ */
+export const ITEM_LIST_CACHE = Symbol('bkdash.gateway.item-list-cache');
+
+/**
+ * The ONE shared Redis connection of the gateway's non-blocking stores,
+ * registered for the shutdown hook (the stores do not close a shared client).
+ */
+export const GATEWAY_REDIS_CLIENT = Symbol('bkdash.gateway.redis-client');
+
 /** An optional `DomainRpcTransport` override (tests own the channel). */
 export const DOMAIN_RPC_TRANSPORT = Symbol(
   'bkdash.gateway.domain-rpc-transport',

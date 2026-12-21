@@ -27,12 +27,18 @@ import type { GatewayRuntimeConfig } from './gateway-runtime.config.js';
 import { AppController } from './app.controller.js';
 import { ConfigController } from './config/config.controller.js';
 import { AuthController } from './identity/auth.controller.js';
+import { DevicesController } from './devices/devices.controller.js';
 import { AuthRpcClient } from './identity/auth-rpc.client.js';
 import { UsersController } from './identity/users.controller.js';
 import { DomainRpcClient } from './domain/domain-rpc.client.js';
 import type { DomainRpcTransport } from './domain/domain-rpc.client.js';
 import { CategoriesController } from './inventory/categories.controller.js';
 import { ItemsController } from './inventory/items.controller.js';
+import {
+  MemoryItemListCache,
+  RedisItemListCache,
+  type ItemListCachePort,
+} from './inventory/item-list-cache.js';
 import { StockController } from './inventory/stock.controller.js';
 import { StockAdjustmentsController } from './inventory/stock-adjustments.controller.js';
 import { UnitsController } from './inventory/units.controller.js';
@@ -77,6 +83,10 @@ import {
 } from './http/idempotency-store.js';
 import { RedisIdempotencyStore } from './http/redis-idempotency.store.js';
 import { ReportsController } from './finance/reports.controller.js';
+import {
+  createGatewayRedisClient,
+  type GatewayRedisClient,
+} from './redis/gateway-redis.client.js';
 import { AccountsController } from './finance/accounts.controller.js';
 import { ExpensesController } from './finance/expenses.controller.js';
 import { ExpenseCategoriesController } from './finance/expense-categories.controller.js';
@@ -95,7 +105,9 @@ import {
   EXCHANGE_RATES,
   GATEWAY_ACCESS_TOKEN_TTL,
   GATEWAY_RABBIT_URL,
+  GATEWAY_REDIS_CLIENT,
   IDEMPOTENCY_STORE,
+  ITEM_LIST_CACHE,
   OTP_RESEND_INTERVAL,
   RATE_DEVIATION_WARN_PERCENT,
   REPORT_CACHE,
@@ -150,6 +162,11 @@ export class AppModule implements NestModule {
 
     let throttlerStorage: ThrottlerStorage;
     let revocations: SessionRevocationStore;
+    // ONE shared Redis connection per gateway replica for all four
+    // non-blocking stores (throttler, revocations, report cache, idempotency
+    // replay): none of them issues a blocking command, so a connection per
+    // store only multiplied sockets and handshakes as replicas grew.
+    let sharedRedis: GatewayRedisClient | undefined;
     if (options.throttlerStorage || options.revocationStore) {
       // Explicit overrides (tests): both halves must come together — a
       // throttler without revocations would rate-limit against keys the
@@ -162,8 +179,12 @@ export class AppModule implements NestModule {
       throttlerStorage = options.throttlerStorage;
       revocations = options.revocationStore;
     } else if (redisUrl) {
-      throttlerStorage = new RedisThrottlerStorage({ url: redisUrl });
-      revocations = new RedisRevocationStore({ url: redisUrl });
+      sharedRedis = createGatewayRedisClient(redisUrl, options.logger);
+      throttlerStorage = new RedisThrottlerStorage({ client: sharedRedis });
+      revocations = new RedisRevocationStore(
+        { client: sharedRedis },
+        options.logger,
+      );
     } else {
       throw new Error(
         'AppModule.forRoot requires GATEWAY_REDIS_URL (production) or explicit ' +
@@ -179,8 +200,8 @@ export class AppModule implements NestModule {
     // bare local boot without Redis) is served from memory instead, exactly as
     // the throttler and revocation stores are.
     const reportCache: ReportCachePort =
-      options.throttlerStorage === undefined && redisUrl
-        ? new RedisReportCache({ url: redisUrl }, options.logger)
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisReportCache({ client: sharedRedis }, options.logger)
         : new MemoryReportCache();
 
     // The `Idempotency-Key` replay cache (P0.1): the SAME shared Redis the
@@ -189,13 +210,22 @@ export class AppModule implements NestModule {
     // because a per-replica cache would let a retry that lands on another
     // replica execute the mutation twice.
     const idempotencyStore: IdempotencyReplayStore =
-      options.throttlerStorage === undefined && redisUrl
-        ? new RedisIdempotencyStore({ url: redisUrl })
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisIdempotencyStore({ client: sharedRedis })
         : new MemoryIdempotencyStore();
+
+    // The item list cache (M2.11): the SAME shared Redis so a write on one
+    // replica invalidates the list for every replica. A test boot without
+    // Redis gets the in-process cache (same TTL, same invalidation contract).
+    const itemListCache: ItemListCachePort =
+      options.throttlerStorage === undefined && sharedRedis !== undefined
+        ? new RedisItemListCache({ client: sharedRedis }, options.logger)
+        : new MemoryItemListCache();
 
     const providers: Provider[] = [
       { provide: JwtVerifier, useValue: new JwtVerifier(options.auth) },
-      // Registered for the shutdown hook (the Redis connections close).
+      // Registered for the shutdown hook (the owned Redis connections close;
+      // the shared client closes once through its own provider below).
       { provide: THROTTLER_STORAGE_INSTANCE, useValue: throttlerStorage },
       { provide: SESSION_REVOCATIONS, useValue: revocations },
       { provide: GATEWAY_RABBIT_URL, useValue: options.runtime.rabbitUrl },
@@ -224,6 +254,17 @@ export class AppModule implements NestModule {
       { provide: EXCHANGE_RATES, useValue: exchangeRates },
       { provide: REPORT_CACHE, useValue: reportCache },
       { provide: IDEMPOTENCY_STORE, useValue: idempotencyStore },
+      { provide: ITEM_LIST_CACHE, useValue: itemListCache },
+      ...(sharedRedis === undefined
+        ? []
+        : [
+            {
+              provide: GATEWAY_REDIS_CLIENT,
+              useValue: {
+                onApplicationShutdown: (): void => sharedRedis?.disconnect(),
+              },
+            },
+          ]),
       // M5.9.2: the live dashboard, composed from the services that own it.
       DashboardService,
       {
@@ -284,6 +325,7 @@ export class AppModule implements NestModule {
         AppController,
         ConfigController,
         AuthController,
+        DevicesController,
         UsersController,
         CategoriesController,
         ItemsController,

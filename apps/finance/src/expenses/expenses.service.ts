@@ -9,6 +9,7 @@ import type {
   FinanceExpensesListResponse,
   ExpenseSnapshot,
 } from '@bkdash/contracts';
+import { decodeExpenseCursor, encodeExpenseCursor } from '@bkdash/contracts';
 import { formatDocNo, nextDocNo } from '@bkdash/common';
 import { Decimal } from 'decimal.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -266,22 +267,101 @@ export class ExpensesService {
         : { expenseDate: dateFilter }),
     };
 
+    const sort = message.sort ?? 'expenseDate_desc';
+    const cursor =
+      message.cursor === undefined ? null : decodeExpenseCursor(message.cursor);
+    let orderBy: Prisma.ExpenseOrderByWithRelationInput[];
+    let cursorWhere: Prisma.ExpenseWhereInput | null = null;
+
+    if (sort === 'amount_desc' || sort === 'amount_asc') {
+      const descending = sort === 'amount_desc';
+      orderBy = [
+        { amount: descending ? 'desc' : 'asc' },
+        { id: descending ? 'desc' : 'asc' },
+      ];
+      if (
+        cursor !== null &&
+        (cursor.sort === 'amount_desc' || cursor.sort === 'amount_asc')
+      ) {
+        cursorWhere = descending
+          ? {
+              OR: [
+                { amount: { lt: cursor.amount } },
+                { amount: cursor.amount, id: { lt: cursor.id } },
+              ],
+            }
+          : {
+              OR: [
+                { amount: { gt: cursor.amount } },
+                { amount: cursor.amount, id: { gt: cursor.id } },
+              ],
+            };
+      }
+    } else {
+      const descending = sort === 'expenseDate_desc';
+      orderBy = [
+        { expenseDate: descending ? 'desc' : 'asc' },
+        { createdAt: descending ? 'desc' : 'asc' },
+        { id: descending ? 'desc' : 'asc' },
+      ];
+      if (
+        cursor !== null &&
+        (cursor.sort === 'expenseDate_desc' ||
+          cursor.sort === 'expenseDate_asc')
+      ) {
+        const date = dayValue(cursor.expenseDate);
+        const created = new Date(cursor.createdAt);
+        cursorWhere = descending
+          ? {
+              OR: [
+                { expenseDate: { lt: date } },
+                { expenseDate: date, createdAt: { lt: created } },
+                {
+                  expenseDate: date,
+                  createdAt: created,
+                  id: { lt: cursor.id },
+                },
+              ],
+            }
+          : {
+              OR: [
+                { expenseDate: { gt: date } },
+                { expenseDate: date, createdAt: { gt: created } },
+                {
+                  expenseDate: date,
+                  createdAt: created,
+                  id: { gt: cursor.id },
+                },
+              ],
+            };
+      }
+    }
+
+    const pageWhere =
+      cursorWhere === null ? where : { AND: [where, cursorWhere] };
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.expense.findMany({
-        where,
-        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
-        take: message.limit,
-        skip: message.offset,
+        where: pageWhere,
+        orderBy,
+        take: message.limit + 1,
+        skip: cursor === null ? message.offset : 0,
       }),
       this.prisma.expense.count({ where }),
     ]);
+    const page = rows.slice(0, message.limit);
+    const last = page[page.length - 1];
+    const nextCursor =
+      rows.length > message.limit && last !== undefined
+        ? encodeExpenseCursor(toSnapshot(last), sort)
+        : null;
 
     return {
       ok: true,
-      expenses: rows.map(toSnapshot),
+      expenses: page.map(toSnapshot),
       total,
       limit: message.limit,
       offset: message.offset,
+      nextCursor,
     };
   }
 }

@@ -111,6 +111,10 @@ export function parseOtpVerifyMessage(value: unknown): AuthOtpVerifyMessage {
  */
 
 /** Queue names — the message name IS the queue name (RPC convention). */
+/** P0.7 push device registry (notification service, gateway → notification). */
+export const NOTIFICATION_DEVICE_REGISTER_RPC = 'notification.device.register';
+export const NOTIFICATION_DEVICE_REMOVE_RPC = 'notification.device.remove';
+
 export const AUTH_REGISTER_RPC = 'auth.register';
 export const AUTH_REFRESH_RPC = 'auth.refresh';
 export const AUTH_LOGOUT_RPC = 'auth.logout';
@@ -463,10 +467,25 @@ export const authUsersListResponseSchema = z.union([
 export type AuthUsersListResponse = z.infer<typeof authUsersListResponseSchema>;
 
 /**
+ * One recipient of a staff alert: auth resolves both the email (for the
+ * mail channel) and the auth user id (for the push channel, P0.7).
+ */
+export const authUserRecipientSchema = z
+  .object({
+    userId: z.uuid(),
+    email: z.string().max(254),
+    locale: z.enum(['ar', 'en']),
+  })
+  .strict();
+
+export type AuthUserRecipient = z.infer<typeof authUserRecipientSchema>;
+
+/**
  * Service-to-service (`notification to auth`, 12-events.md): the email
  * addresses of ACTIVE holders of a permission — STAFF by explicit row,
  * ADMIN implicitly. NO actor: this is a broker-internal read, not user
- * management.
+ * management. `users` is additive (P0.7): it carries the auth user ids and
+ * locales the push channel needs, while `emails` stays for existing callers.
  */
 export const authUsersByPermissionMessageSchema = z
   .object({ permission: permissionWireSchema })
@@ -481,6 +500,7 @@ export const authUsersByPermissionResponseSchema = z
     ok: z.literal(true),
     permission: permissionWireSchema,
     emails: z.array(z.string().max(254)),
+    users: z.array(authUserRecipientSchema).optional(),
   })
   .strict();
 

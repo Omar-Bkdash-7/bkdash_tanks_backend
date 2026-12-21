@@ -123,7 +123,7 @@ describe('sales item-changed consumer (integration)', () => {
     });
 
     publisher = new EventPublisher({ channel: confirmChannel });
-    consumer = new InventoryEventsConsumer(channel, { client: prisma });
+    consumer = new InventoryEventsConsumer(confirmChannel, { client: prisma });
     tag = await consumer.start();
   }, 180_000);
 

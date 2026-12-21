@@ -13,7 +13,7 @@ import {
 } from '@bkdash/contracts';
 import { IdempotentConsumer } from '@bkdash/outbox';
 import type { OutboxService, RawSqlClient } from '@bkdash/outbox';
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { InvoiceSagaService } from '../invoices/invoice-saga.service.js';
@@ -48,16 +48,18 @@ export class InventoryEventsConsumer extends IdempotentConsumer {
   private readonly saga: InvoiceSagaService;
 
   constructor(
-    channel: Channel,
+    channel: ConfirmChannel,
     options: {
       client: PrismaService;
       outbox?: OutboxService;
       saga?: InvoiceSagaService;
+      prefetch?: number;
     },
   ) {
     super(channel, SALES_INVENTORY_QUEUE, SALES_INVENTORY_DLQ, {
       consumerName: 'sales-inventory-events',
       client: options.client,
+      prefetch: options.prefetch,
     });
     this.saga =
       options.saga ??

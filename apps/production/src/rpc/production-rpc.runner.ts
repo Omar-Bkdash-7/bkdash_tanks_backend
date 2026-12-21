@@ -37,7 +37,11 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import type { ChannelModel } from 'amqplib';
 import type { Logger as PinoLogger } from 'pino';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -113,7 +117,7 @@ export class ProductionRpcRunner {
    * connection; the supervisor re-runs it after every reconnect.
    */
   private async open(connection: ChannelModel): Promise<MessagingSession> {
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error({ err: err.message }, 'production.rpc.channel_error');
     });
@@ -208,9 +212,13 @@ export class ProductionRpcRunner {
     eventConsumers.push(repliesConsumer);
     await repliesConsumer.start();
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {

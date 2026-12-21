@@ -843,6 +843,18 @@ export class MeController {
     enum: salesStatementFormatSchema.options,
     description: 'JSON (default) or CSV.',
   })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 500 },
+    description: 'Entries per page (default 200, max 500).',
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    schema: { type: 'string' },
+    description: 'Opaque keyset cursor from nextCursor.',
+  })
   @ApiResponse({ status: 200, description: 'The statement' })
   @ApiResponse({ status: 404, description: 'No customer account for this user' })
   @ApiResponse({ status: 422, description: 'invalid_currency' })

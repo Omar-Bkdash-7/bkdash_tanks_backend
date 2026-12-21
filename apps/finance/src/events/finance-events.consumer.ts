@@ -102,6 +102,7 @@ interface FinanceEventsConsumerOptions {
   dlq: string;
   baseCurrency: string;
   logger?: PinoLogger;
+  prefetch?: number;
 }
 
 /**
@@ -141,12 +142,13 @@ export class FinanceEventsConsumer extends IdempotentConsumer {
   private readonly baseCurrency: string;
 
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     options: FinanceEventsConsumerOptions,
   ) {
     super(channel, options.queue, options.dlq, {
       consumerName: 'finance-events',
       client: options.client,
+      prefetch: options.prefetch,
     });
     this.logger = options.logger;
     this.baseCurrency = options.baseCurrency;

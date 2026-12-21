@@ -208,11 +208,14 @@ describe('sales customer accounts (cross-service)', () => {
       workers.push(worker);
     }
 
-    const authEvents = new AuthEventsConsumer(channel, { client: salesPrisma });
-    const salesEvents = new SalesEventsConsumer(channel, notifications, {
+    const authEvents = new AuthEventsConsumer(confirmChannel, {
+      client: salesPrisma,
+    });
+    const salesEvents = new SalesEventsConsumer(confirmChannel, notifications, {
       // This file sends no order; the staff alert has its own cross-service
       // test (M4.4).
       emails: async () => [],
+      users: async () => [],
     });
     consumers = [authEvents, salesEvents];
     consumerTags = [await authEvents.start(), await salesEvents.start()];

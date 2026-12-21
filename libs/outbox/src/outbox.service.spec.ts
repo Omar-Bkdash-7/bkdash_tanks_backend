@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { makeEventEnvelope, type EventEnvelope } from '@bkdash/contracts';
 import { OutboxService, type OutboxScope } from './outbox.service.js';
+import { OUTBOX_NOTIFY_CHANNEL } from './wakeup.js';
 
 function envelope(overrides: Partial<EventEnvelope> = {}): EventEnvelope {
   return makeEventEnvelope({
@@ -39,7 +40,7 @@ function makeTx() {
 }
 
 describe('OutboxService.add', () => {
-  it('writes the row in the caller transaction with row id = event id', async () => {
+  it('writes the row in the caller transaction with row id = event id and notifies the outbox channel', async () => {
     const { tx, calls } = makeTx();
     const service = new OutboxService();
     const event = envelope();
@@ -48,10 +49,16 @@ describe('OutboxService.add', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].op).toBe('execute');
+    expect(calls[0].query).toContain('WITH inserted AS');
     expect(calls[0].query).toContain('INSERT INTO outbox_events');
     // snake_case mapped columns of 03-common-tables.md, in order
     expect(calls[0].query).toContain(
       '(id, aggregate_type, aggregate_id, type, version, payload, headers, occurred_at)',
+    );
+    // SQL NOTIFY functions run inside the caller's transaction: Postgres
+    // delivers the notification only if the business transaction commits.
+    expect(calls[0].query).toContain(
+      'SELECT pg_notify($9::text, \'\') FROM inserted',
     );
     expect(calls[0].values[0]).toBe(event.id); // row id = event id
     expect(calls[0].values[1]).toBe('Invoice');
@@ -65,6 +72,7 @@ describe('OutboxService.add', () => {
       actor: { userId: expect.any(String), role: 'accountant' },
     });
     expect(calls[0].values[7]).toBe('2026-11-02T09:00:00.000Z');
+    expect(calls[0].values[8]).toBe(OUTBOX_NOTIFY_CHANNEL);
   });
 
   it('omits causationId from headers when the envelope has none', async () => {

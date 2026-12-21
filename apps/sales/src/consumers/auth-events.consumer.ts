@@ -10,7 +10,7 @@ import {
 } from '@bkdash/contracts';
 import { IdempotentConsumer } from '@bkdash/outbox';
 import type { RawSqlClient } from '@bkdash/outbox';
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 /** The queue pair sales reads auth's account events from (M4.3). */
@@ -40,10 +40,14 @@ export const SALES_AUTH_DLQ = 'sales.auth.dlq';
  * idempotent on their own too.
  */
 export class AuthEventsConsumer extends IdempotentConsumer {
-  constructor(channel: Channel, options: { client: PrismaService }) {
+  constructor(
+    channel: ConfirmChannel,
+    options: { client: PrismaService; prefetch?: number },
+  ) {
     super(channel, SALES_AUTH_QUEUE, SALES_AUTH_DLQ, {
       consumerName: 'sales-auth-events',
       client: options.client,
+      prefetch: options.prefetch,
     });
   }
 

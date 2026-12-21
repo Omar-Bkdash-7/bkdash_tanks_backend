@@ -1,5 +1,7 @@
 import {
   COSTS_READ_PERMISSION,
+  decodeLedgerCursor,
+  encodeLedgerCursor,
   type AvailabilityCheckMessage,
   type AvailabilityCheckResponse,
   type BalancesListMessage,
@@ -209,6 +211,16 @@ export class StockReadsService {
       message.from ?? null,
       message.to ?? null,
     ];
+    const sort = message.sort ?? 'occurredAt_desc';
+    const cursor =
+      message.cursor === undefined ? null : decodeLedgerCursor(message.cursor);
+    const descending = sort === 'occurredAt_desc';
+    const comparison = descending ? '<' : '>';
+    const order = descending ? 'DESC' : 'ASC';
+    const cursorClause = `
+   AND ($7::timestamptz IS NULL
+        OR (m.occurred_at, m.id) ${comparison} ($7::timestamptz, $8::uuid))`;
+    const offset = cursor === null ? message.offset : 0;
 
     const totals = await this.prisma.$queryRawUnsafe<Array<{ total: bigint }>>(
       `SELECT COUNT(*)::bigint AS total ${LEDGER_FROM} ${LEDGER_WHERE}`,
@@ -233,17 +245,31 @@ export class StockReadsService {
               m.value_base::text     AS value_base,
               m.avg_cost_after::text AS avg_cost_after
          ${LEDGER_FROM}
-         ${LEDGER_WHERE}
-        ORDER BY m.occurred_at DESC, m.id DESC
-        LIMIT $7 OFFSET $8`,
+         ${LEDGER_WHERE}${cursorClause}
+        ORDER BY m.occurred_at ${order}, m.id ${order}
+        LIMIT $9 OFFSET $10`,
       ...filters,
-      message.limit,
-      message.offset,
+      cursor?.occurredAt ?? null,
+      cursor?.id ?? null,
+      message.limit + 1,
+      offset,
     );
+    const page = rows.slice(0, message.limit);
+    const last = page[page.length - 1];
+    const nextCursor =
+      rows.length > message.limit && last !== undefined
+        ? encodeLedgerCursor(
+            {
+              occurredAt: last.occurred_at.toISOString(),
+              movementId: last.id,
+            },
+            sort,
+          )
+        : null;
 
     return {
       ok: true,
-      movements: rows.map(
+      movements: page.map(
         (row): StockLedgerRow => ({
           movementId: row.id,
           itemId: row.item_id,
@@ -271,6 +297,7 @@ export class StockReadsService {
       total: Number(totals[0]?.total ?? 0),
       limit: message.limit,
       offset: message.offset,
+      nextCursor,
       costsVisible,
     };
   }

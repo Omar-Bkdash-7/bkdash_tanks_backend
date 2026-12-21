@@ -59,6 +59,8 @@ const ACCOUNTS_LIMIT = 100;
  */
 const STOCK_PAGE_SIZE = 100;
 const STOCK_MAX_PAGES = 10;
+/** How many stock-page RPCs may be in flight at once on a cache miss. */
+const STOCK_PAGE_CONCURRENCY = 4;
 
 type Part<T> = { ok: true; data: T } | { ok: false; reason: DashboardFailure };
 
@@ -186,40 +188,61 @@ export class DashboardService {
    * already gated the request.
    */
   private async stockPart(): Promise<DashboardStock> {
-    let offset = 0;
+    const first = await this.fetchStockPage(0);
+    const pages: BalancesListResponse[] = [first];
+    const pageSize = first.balances.length;
+    let truncated = false;
+
+    if (pageSize > 0 && pageSize < first.total) {
+      const totalPages = Math.ceil(first.total / pageSize);
+      const wantedPages = Math.min(totalPages, STOCK_MAX_PAGES);
+      truncated = totalPages > STOCK_MAX_PAGES;
+      const offsets = Array.from(
+        { length: wantedPages - 1 },
+        (_, index) => (index + 1) * pageSize,
+      );
+      const remaining = await mapWithConcurrency(
+        offsets,
+        STOCK_PAGE_CONCURRENCY,
+        (offset) => this.fetchStockPage(offset),
+      );
+      pages.push(...remaining);
+    } else if (pageSize === 0 && first.total > 0) {
+      // The owner reports rows but returned none: nothing more can be read.
+      truncated = true;
+    }
+
     let items = 0;
     let lowStock = 0;
     let value = new Decimal(0);
-    let truncated = false;
-
-    for (let page = 0; page < STOCK_MAX_PAGES; page += 1) {
-      const reply = await this.call<BalancesListResponse>({
-        queue: INVENTORY_STOCK_BALANCES_LIST_RPC,
-        request: balancesListMessageSchema,
-        payload: {
-          permissions: ['costs:read'],
-          lowStockOnly: false,
-          limit: STOCK_PAGE_SIZE,
-          offset,
-        },
-        response: balancesListResponseSchema,
-      });
-      if (!reply.costsVisible) {
-        throw new Error('inventory answered without the cost fields');
-      }
-
+    for (const reply of pages) {
       for (const row of reply.balances) {
         items += 1;
         if (row.lowStock) lowStock += 1;
         value = value.plus(decimalOf(row.valueBase ?? 0));
       }
-
-      offset += reply.balances.length;
-      if (offset >= reply.total) break;
-      if (page === STOCK_MAX_PAGES - 1) truncated = true;
     }
 
     return { items, lowStock, valueBase: value.toFixed(2), truncated };
+  }
+
+  /** One stock-balance page with the cost fields checked. */
+  private async fetchStockPage(offset: number): Promise<BalancesListResponse> {
+    const reply = await this.call<BalancesListResponse>({
+      queue: INVENTORY_STOCK_BALANCES_LIST_RPC,
+      request: balancesListMessageSchema,
+      payload: {
+        permissions: ['costs:read'],
+        lowStockOnly: false,
+        limit: STOCK_PAGE_SIZE,
+        offset,
+      },
+      response: balancesListResponseSchema,
+    });
+    if (!reply.costsVisible) {
+      throw new Error('inventory answered without the cost fields');
+    }
+    return reply;
   }
 
   /** Rule 1: a balance is the sum of its account's ledger, per currency. */
@@ -288,6 +311,28 @@ export class DashboardService {
     const rate = this.exchangeRates.official(currency);
     return rate === undefined ? undefined : rate.toFixed(6);
   }
+}
+
+/** Runs `run` over `items` with at most `limit` calls in flight at once. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        results[index] = await run(items[index]!);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 /** The reason a part is missing, from the exception the RPC layer threw. */

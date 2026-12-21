@@ -64,7 +64,7 @@ Indexes on userId, familyId, expiresAt.
 | metadata | json? | Never contains an OTP. |
 | createdAt | ts | |
 
-Indexes (userId, createdAt) and (type, createdAt).
+Indexes (userId, createdAt) and (type, createdAt), plus (createdAt) for retention sweeps (ADR-072).
 
 ### Redis keys (not tables)
 

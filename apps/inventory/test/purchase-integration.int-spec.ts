@@ -186,12 +186,12 @@ describe('purchase invoice to stock (cross-service integration)', () => {
     }
 
     const outbox = new OutboxService();
-    purchaseConsumer = new PurchaseInvoiceConsumer(channel, {
+    purchaseConsumer = new PurchaseInvoiceConsumer(confirmChannel, {
       client: inventoryPrisma,
       engine: new StockEngine(outbox),
       outbox,
     });
-    movementsConsumer = new InventoryMovementsConsumer(channel, {
+    movementsConsumer = new InventoryMovementsConsumer(confirmChannel, {
       client: procurementPrisma,
     });
 

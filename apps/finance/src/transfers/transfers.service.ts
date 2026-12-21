@@ -9,6 +9,7 @@ import type {
   FinanceTransferVoidMessage,
   FinanceTransferVoidResponse,
 } from '@bkdash/contracts';
+import { decodeTransferCursor, encodeTransferCursor } from '@bkdash/contracts';
 import { formatDocNo, nextDocNo } from '@bkdash/common';
 import { Decimal } from 'decimal.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -308,28 +309,110 @@ export class TransfersService {
       ...(Object.keys(dates).length === 0 ? {} : { transferDate: dates }),
     };
 
+    const sort = message.sort ?? 'transferDate_desc';
+    const cursor =
+      message.cursor === undefined ? null : decodeTransferCursor(message.cursor);
+    let orderBy: Prisma.AccountTransferOrderByWithRelationInput[];
+    let cursorWhere: Prisma.AccountTransferWhereInput | null = null;
+
+    if (sort === 'amount_desc' || sort === 'amount_asc') {
+      const descending = sort === 'amount_desc';
+      orderBy = [
+        { fromAmount: descending ? 'desc' : 'asc' },
+        { id: descending ? 'desc' : 'asc' },
+      ];
+      if (
+        cursor !== null &&
+        (cursor.sort === 'amount_desc' || cursor.sort === 'amount_asc')
+      ) {
+        cursorWhere = descending
+          ? {
+              OR: [
+                { fromAmount: { lt: cursor.amount } },
+                { fromAmount: cursor.amount, id: { lt: cursor.id } },
+              ],
+            }
+          : {
+              OR: [
+                { fromAmount: { gt: cursor.amount } },
+                { fromAmount: cursor.amount, id: { gt: cursor.id } },
+              ],
+            };
+      }
+    } else {
+      const descending = sort === 'transferDate_desc';
+      orderBy = [
+        { transferDate: descending ? 'desc' : 'asc' },
+        { docNo: descending ? 'desc' : 'asc' },
+        { id: descending ? 'desc' : 'asc' },
+      ];
+      if (
+        cursor !== null &&
+        (cursor.sort === 'transferDate_desc' ||
+          cursor.sort === 'transferDate_asc')
+      ) {
+        const date = dayValue(cursor.transferDate);
+        cursorWhere = descending
+          ? {
+              OR: [
+                { transferDate: { lt: date } },
+                { transferDate: date, docNo: { lt: cursor.docNo } },
+                {
+                  transferDate: date,
+                  docNo: cursor.docNo,
+                  id: { lt: cursor.id },
+                },
+              ],
+            }
+          : {
+              OR: [
+                { transferDate: { gt: date } },
+                { transferDate: date, docNo: { gt: cursor.docNo } },
+                {
+                  transferDate: date,
+                  docNo: cursor.docNo,
+                  id: { gt: cursor.id },
+                },
+              ],
+            };
+      }
+    }
+
+    const pageWhere =
+      cursorWhere === null ? where : { AND: [where, cursorWhere] };
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.accountTransfer.findMany({
-        where,
+        where: pageWhere,
         include: {
           fromAccount: { select: { currency: true } },
           toAccount: { select: { currency: true } },
         },
-        orderBy: [{ transferDate: 'desc' }, { docNo: 'desc' }],
-        take: message.limit,
-        skip: message.offset,
+        orderBy,
+        take: message.limit + 1,
+        skip: cursor === null ? message.offset : 0,
       }),
       this.prisma.accountTransfer.count({ where }),
     ]);
+    const page = rows.slice(0, message.limit);
+    const last = page[page.length - 1];
+    const lastSnapshot =
+      last === undefined
+        ? undefined
+        : toSnapshot(last, last.fromAccount.currency, last.toAccount.currency);
+    const nextCursor =
+      rows.length > message.limit && lastSnapshot !== undefined
+        ? encodeTransferCursor(lastSnapshot, sort)
+        : null;
 
     return {
       ok: true,
-      transfers: rows.map((row) =>
+      transfers: page.map((row) =>
         toSnapshot(row, row.fromAccount.currency, row.toAccount.currency),
       ),
       total,
       limit: message.limit,
       offset: message.offset,
+      nextCursor,
     };
   }
 

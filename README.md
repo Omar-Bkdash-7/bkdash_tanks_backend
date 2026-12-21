@@ -145,8 +145,11 @@ npm run test:int
 # Build all services
 npm run build
 
-# Start a specific service in dev mode
-npm run start:dev -- auth
+# Start the gateway in watch mode (loads .env when present)
+npm run dev
+
+# Or pass a Nest CLI project to the generic watch command
+npm run start:dev -- gateway
 ```
 
 ## Command Reference
@@ -196,7 +199,8 @@ npm run start:dev -- auth
 | Command | Description |
 |---------|-------------|
 | `npm run start` | Start the default app |
-| `npm run start:dev` | Start in watch mode |
+| `npm run dev` | Start the gateway in watch mode (loads `.env` when present) |
+| `npm run start:dev` | Start in watch mode (pass a project, e.g. `-- gateway`) |
 | `npm run start:debug` | Start with debugger attached |
 | `npm run start:prod` | Start built production bundle |
 

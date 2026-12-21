@@ -79,6 +79,10 @@ export class JwtAuthGuard implements CanActivate {
       // sid shape and the whole-user shape of the event). Fails open: the
       // store already swallows Redis errors; an unexpected store failure
       // must not take the whole API down either (availability first).
+      // Deliberately NO local revocation cache: a short TTL cache would keep
+      // a revoked session alive for that window, and the security model
+      // favors immediate revocation. One pipelined EXISTS pair on the shared
+      // Redis connection is the cost.
       let revoked = false;
       try {
         revoked = await this.revocations.isRevoked(claims.sid, claims.sub);

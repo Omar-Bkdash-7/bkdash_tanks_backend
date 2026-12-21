@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decodeCursor, encodeCursor } from './cursor.js';
 
 /**
  * The inventory RPCs of docs/tasks/m2.md M2.2 and docs/design/12-events.md:
@@ -991,6 +992,41 @@ export const stockLedgerRowSchema = z
 
 export type StockLedgerRow = z.infer<typeof stockLedgerRowSchema>;
 
+/** Explicit orderings of the stock history: the default is newest first. */
+export const ledgerSortSchema = z.enum(['occurredAt_desc', 'occurredAt_asc']);
+export type LedgerSort = z.infer<typeof ledgerSortSchema>;
+
+/**
+ * Keyset cursor for the stock ledger: `sort|occurredAt|id`, base64url. The
+ * sort tag makes a cursor from one ordering invalid for another.
+ */
+export function encodeLedgerCursor(
+  row: Pick<StockLedgerRow, 'occurredAt' | 'movementId'>,
+  sort: LedgerSort,
+): string {
+  return encodeCursor([sort, row.occurredAt, row.movementId]);
+}
+
+/** The cursor's parts, or `null` when it is not one this contract issued. */
+export function decodeLedgerCursor(
+  cursor: string,
+): { sort: LedgerSort; occurredAt: string; id: string } | null {
+  const parts = decodeCursor(cursor);
+  if (parts === null || parts.length !== 3) return null;
+  const [sortText, occurredAt, id] = parts;
+  if (sortText === undefined || occurredAt === undefined || id === undefined) {
+    return null;
+  }
+  const sort = ledgerSortSchema.safeParse(sortText);
+  if (!sort.success) return null;
+  const occurred = new Date(occurredAt);
+  if (Number.isNaN(occurred.getTime()) || occurred.toISOString() !== occurredAt) {
+    return null;
+  }
+  if (!z.uuid().safeParse(id).success) return null;
+  return { sort: sort.data, occurredAt, id };
+}
+
 export const ledgerListMessageSchema = z
   .object({
     itemId: z.uuid().optional(),
@@ -1001,10 +1037,25 @@ export const ledgerListMessageSchema = z
     from: businessDateSchema.optional(),
     to: businessDateSchema.optional(),
     permissions: permissionsField,
+    /** Explicit ordering; omitted = newest `occurredAt` first. */
+    sort: ledgerSortSchema.optional(),
     limit: z.number().int().min(1).max(100).default(50),
     offset: z.number().int().min(0).default(0),
+    /** Opaque keyset cursor from `nextCursor`; omitted = the first page. */
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (message) =>
+      message.cursor === undefined ||
+      decodeLedgerCursor(message.cursor)?.sort ===
+        (message.sort ?? 'occurredAt_desc'),
+    { message: '`cursor` is not a value this route issued for this sort', path: ['cursor'] },
+  )
+  .refine((message) => message.cursor === undefined || message.offset === 0, {
+    message: '`cursor` cannot be combined with `offset`',
+    path: ['offset'],
+  });
 
 export type LedgerListMessage = z.infer<typeof ledgerListMessageSchema>;
 
@@ -1015,6 +1066,8 @@ export const ledgerListResponseSchema = z
     total: z.number().int().min(0),
     limit: z.number().int().min(1).max(100),
     offset: z.number().int().min(0),
+    /** Cursor for the next page, or null when this page is the last one. */
+    nextCursor: z.string().nullable().optional(),
     costsVisible: z.boolean(),
   })
   .strict();

@@ -49,6 +49,7 @@ import {
   salesExposureResponseSchema,
   salesOpeningBalanceMessageSchema,
   salesOpeningBalanceResponseSchema,
+  decodeStatementCursor,
   salesStatementFormatSchema,
   salesStatementMessageSchema,
   salesStatementResponseSchema,
@@ -122,8 +123,15 @@ export const statementQuerySchema = z
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),
     format: salesStatementFormatSchema.default('JSON'),
+    limit: z.coerce.number().int().min(1).max(500).optional(),
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (query) =>
+      query.cursor === undefined || decodeStatementCursor(query.cursor) !== null,
+    { message: '`cursor` is not a value this route issued', path: ['cursor'] },
+  );
 
 const createBodySchema = customerCreateMessageSchema.omit({ actor: true });
 const updateBodySchema = customerUpdateMessageSchema.omit({

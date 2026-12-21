@@ -2027,6 +2027,45 @@ export type SalesStatementEntry = z.infer<typeof salesStatementEntrySchema>;
 export const salesStatementFormatSchema = z.enum(['JSON', 'CSV']);
 export type SalesStatementFormat = z.infer<typeof salesStatementFormatSchema>;
 
+/**
+ * Keyset cursor for the statement: `businessDate|occurredAt|id`, base64url.
+ * Opaque to the client by contract — it carries the sort key, so an entry
+ * recorded between two pages cannot make a row appear twice or vanish.
+ */
+export function encodeStatementCursor(
+  row: Pick<SalesStatementEntry, 'businessDate' | 'occurredAt' | 'entryId'>,
+): string {
+  return Buffer.from(
+    `${row.businessDate}|${row.occurredAt}|${row.entryId}`,
+    'utf8',
+  ).toString('base64url');
+}
+
+/** The cursor's parts, or `null` when it is not one this contract issued. */
+export function decodeStatementCursor(
+  cursor: string,
+): { businessDate: string; occurredAt: string; id: string } | null {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(cursor, 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+  const parts = decoded.split('|');
+  if (parts.length !== 3) return null;
+  const [businessDate, occurredAt, id] = parts;
+  if (businessDate === undefined || occurredAt === undefined || id === undefined) {
+    return null;
+  }
+  if (!z.iso.date().safeParse(businessDate).success) return null;
+  const occurred = new Date(occurredAt);
+  if (Number.isNaN(occurred.getTime()) || occurred.toISOString() !== occurredAt) {
+    return null;
+  }
+  if (!z.uuid().safeParse(id).success) return null;
+  return { businessDate, occurredAt, id };
+}
+
 export const salesStatementMessageSchema = z
   .object({
     customerId: z.uuid(),
@@ -2035,8 +2074,17 @@ export const salesStatementMessageSchema = z
     from: businessDateSchema.optional(),
     to: businessDateSchema.optional(),
     format: salesStatementFormatSchema.default('JSON'),
+    /** Entries per page; defaults to 200 and is capped at 500. */
+    limit: z.int().min(1).max(500).optional(),
+    /** Opaque keyset cursor from `nextCursor`; omitted = the first page. */
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (message) =>
+      message.cursor === undefined || decodeStatementCursor(message.cursor) !== null,
+    { message: '`cursor` is not a value this route issued', path: ['cursor'] },
+  );
 
 export type SalesStatementMessage = z.infer<typeof salesStatementMessageSchema>;
 
@@ -2047,14 +2095,20 @@ export const salesStatementResponseSchema = z.union([
       customerId: z.uuid(),
       customerName: z.string(),
       currency: z.string().length(3),
-      /** Sum of `amount` before `from`. */
+      /** Sum of `amount` before the first returned entry (before `from` on page 1). */
       openingBalance: z.string(),
       entries: z.array(salesStatementEntrySchema),
-      /** openingBalance + the window's entries = sum of `amount` up to `to`. */
+      /** openingBalance + the page's entries. */
       closingBalance: z.string(),
       format: salesStatementFormatSchema,
-      /** The document as CSV when `format` is CSV; null otherwise. */
+      /**
+       * The document as CSV when `format` is CSV; null otherwise. The CSV
+       * covers the remaining window from the page's opening and is produced in
+       * bounded keyset batches.
+       */
       csv: z.string().nullable(),
+      /** Cursor for the next page, or null when this page is the last one. */
+      nextCursor: z.string().nullable().optional(),
     })
     .strict(),
   z

@@ -3,7 +3,7 @@ import {
   financeExchangeRateUpdatedDataSchema,
   type EventEnvelope,
 } from '@bkdash/contracts';
-import { EventConsumer } from '@bkdash/messaging';
+import { EventConsumer, type EventConsumerOptions } from '@bkdash/messaging';
 import type { Logger as PinoLogger } from 'pino';
 import type { ExchangeRateCache } from './exchange-rates.js';
 
@@ -21,11 +21,18 @@ import type { ExchangeRateCache } from './exchange-rates.js';
  */
 export class ExchangeRateConsumer extends EventConsumer {
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     private readonly cache: ExchangeRateCache,
     private readonly logger?: PinoLogger,
+    options?: EventConsumerOptions,
   ) {
-    super(channel, 'gateway.finance', 'gateway.finance.dlq');
+    super(
+      channel,
+      'gateway.finance',
+      'gateway.finance.dlq',
+      undefined,
+      options,
+    );
   }
 
   protected async handleEnvelope(envelope: EventEnvelope): Promise<void> {

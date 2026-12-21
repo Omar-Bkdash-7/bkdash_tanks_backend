@@ -73,7 +73,7 @@ export class SessionRevocationRunner {
    * connection; the supervisor re-runs it after every reconnect.
    */
   private async open(connection: ChannelModel): Promise<MessagingSession> {
-    const channel = await connection.createChannel();
+    const channel = await connection.createConfirmChannel();
     channel.on('error', (err: Error) => {
       this.logger?.error(
         { err: err.message },

@@ -22,6 +22,8 @@ labels:
 
 resources:
   - prometheus.yaml
+  - alert-rules.yaml
+  - alertmanager.yaml
   - grafana.yaml
   - dashboards-service-health.yaml
   - dashboards-messaging.yaml

@@ -13,7 +13,12 @@ export {
   type TopologyBinding,
   type TopologyQueue,
 } from './topology.js';
-export { EventConsumer, PoisonMessageError } from './consumer.js';
+export {
+  DEFAULT_PREFETCH,
+  EventConsumer,
+  PoisonMessageError,
+  type EventConsumerOptions,
+} from './consumer.js';
 export { DEFAULT_DRAIN_MS, InFlight } from './drain.js';
 export {
   EphemeralCommandConsumer,
@@ -23,7 +28,13 @@ export {
   type EphemeralPublishResult,
   type PublishEphemeralCommandOptions,
 } from './ephemeral.js';
-export { RpcClient, type RpcRequestOptions } from './rpc-client.js';
+export {
+  RpcBackpressureError,
+  RpcClient,
+  RpcTimeoutError,
+  RpcUnavailableError,
+  type RpcRequestOptions,
+} from './rpc-client.js';
 export { RpcServer, type RpcHandlerContext } from './rpc-server.js';
 export {
   MessagingSupervisor,

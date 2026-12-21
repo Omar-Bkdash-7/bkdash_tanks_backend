@@ -207,12 +207,12 @@ describe('production run and inventory round trip (cross-service)', () => {
     }
 
     const outbox = new OutboxService();
-    runConsumer = new ProductionRunConsumer(channel, {
+    runConsumer = new ProductionRunConsumer(confirmChannel, {
       client: inventoryPrisma,
       engine: new StockEngine(outbox),
       outbox,
     });
-    repliesConsumer = new InventoryRepliesConsumer(channel, {
+    repliesConsumer = new InventoryRepliesConsumer(confirmChannel, {
       client: productionPrisma,
     });
     runs = new RunService({ prisma: productionPrisma, outbox, items: resolver });

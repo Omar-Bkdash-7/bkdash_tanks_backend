@@ -664,11 +664,16 @@ describe('UserAdminRpcHandlers — auth.users.by-permission', () => {
       permission: 'sales:read',
     });
 
-    expect(response).toEqual({
-      ok: true,
-      permission: 'sales:read',
-      emails: ['admin@bkdash.local', 'new.staff@example.com'], // sorted
-    });
+    expect(response.ok).toBe(true);
+    expect(response.emails).toEqual([
+      'admin@bkdash.local',
+      'new.staff@example.com',
+    ]); // sorted
+    expect(response.users?.map((user) => user.email)).toEqual([
+      'admin@bkdash.local',
+      'new.staff@example.com',
+    ]);
+    expect(response.users?.[0]).toMatchObject({ locale: 'ar' });
   });
 
   it('a suspended holder drops out; a permission nobody holds answers only the ADMINs', async () => {

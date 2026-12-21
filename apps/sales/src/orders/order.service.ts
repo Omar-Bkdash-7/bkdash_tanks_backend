@@ -341,7 +341,7 @@ export class OrderService {
     }
     const customer = await this.prisma.customer.findUnique({
       where: { id: order.customerId },
-      select: { status: true },
+      select: { status: true, userId: true },
     });
     if (customer === null || customer.status !== 'ACTIVE') {
       return { ok: false, reason: 'customer_inactive' };
@@ -380,6 +380,7 @@ export class OrderService {
           data: {
             orderId: updated.id,
             customerId: updated.customerId,
+            ...(customer.userId === null ? {} : { userId: customer.userId }),
             lines: updated.lines.map((line) => ({
               lineId: line.id,
               itemId: line.itemId,
@@ -422,6 +423,13 @@ export class OrderService {
       return { ok: false, reason: 'not_cancellable' };
     }
     const wasConfirmed = order.status === 'CONFIRMED';
+    const customer =
+      wasConfirmed
+        ? await this.prisma.customer.findUnique({
+            where: { id: order.customerId },
+            select: { userId: true },
+          })
+        : null;
 
     const cancelled = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.salesOrder.update({
@@ -461,6 +469,9 @@ export class OrderService {
             data: {
               orderId: updated.id,
               reason: message.reason ?? null,
+              ...(customer?.userId
+                ? { userId: customer.userId }
+                : {}),
             },
           }),
           { aggregateType: 'SalesOrder', aggregateId: updated.id },

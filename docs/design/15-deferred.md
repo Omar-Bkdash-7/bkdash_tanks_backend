@@ -17,7 +17,7 @@ Everything deferred is added later with new tables or optional columns without t
 | Per-tank serial numbers (warranty) | Traceability per batch | A `serial_numbers` table linking an invoice line to a production run |
 | Product images and attachments | `imageKey` is enough | An object store (MinIO) and signed links |
 | PDF invoices | No schema change | A generation library behind an endpoint in `sales` |
-| Push, SMS, WhatsApp | OTP by email only | New channels in `notification` and a device table |
+| SMS, WhatsApp | OTP by email only; push (P0.7) already uses the device table | New channels in `notification` reusing `devices` |
 | OpenTelemetry tracing, gRPC | The correlation id in logs and RabbitMQ RPC are enough | Can be added later without schema changes |
 
 ### Hard to change after start

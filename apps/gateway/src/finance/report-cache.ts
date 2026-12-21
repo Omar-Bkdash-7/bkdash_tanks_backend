@@ -1,6 +1,10 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import type { Logger as PinoLogger } from 'pino';
+import {
+  resolveGatewayRedis,
+  type GatewayRedisConnection,
+} from '../redis/gateway-redis.client.js';
 
 /**
  * The short cache in front of the finance reports (M5.9.1, "with a short Redis
@@ -23,22 +27,14 @@ export interface ReportCachePort {
 /** The production cache: one key per report and period, expiring on its own. */
 export class RedisReportCache implements ReportCachePort, OnApplicationShutdown {
   private readonly redis: Redis;
+  private readonly ownsClient: boolean;
+  private readonly logger?: PinoLogger;
 
-  constructor(
-    options: { url: string },
-    private readonly logger?: PinoLogger,
-  ) {
-    // Offline queue disabled: a cache read must answer now (or not at all),
-    // never wait for a handshake that is not there (the revocation store's
-    // rule).
-    this.redis = new Redis(options.url, {
-      maxRetriesPerRequest: 1,
-      connectTimeout: 5_000,
-      enableOfflineQueue: false,
-    });
-    this.redis.on('error', (error: Error) => {
-      this.logger?.warn({ err: error.message }, 'gateway.report_cache.error');
-    });
+  constructor(options: GatewayRedisConnection, logger?: PinoLogger) {
+    const resolved = resolveGatewayRedis(options, logger);
+    this.redis = resolved.redis;
+    this.ownsClient = resolved.owned;
+    this.logger = options.logger ?? logger;
   }
 
   async get(key: string): Promise<string | null> {
@@ -64,9 +60,11 @@ export class RedisReportCache implements ReportCachePort, OnApplicationShutdown 
     }
   }
 
-  /** Nest shutdown hook (registered as a provider instance). */
+  /** Nest shutdown hook (only when this cache owns the connection). */
   onApplicationShutdown(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 }
 

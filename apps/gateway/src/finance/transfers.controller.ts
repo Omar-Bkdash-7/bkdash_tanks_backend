@@ -9,7 +9,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   FINANCE_TRANSFERS_CREATE_RPC,
@@ -19,8 +24,10 @@ import {
   financeTransferCreateResponseSchema,
   financeTransferGetMessageSchema,
   financeTransferGetResponseSchema,
+  financeTransferSortSchema,
   financeTransfersListMessageSchema,
   financeTransfersListResponseSchema,
+  transferStatusSchema,
   type AccessTokenClaims,
   type AccountTransferSnapshot,
   type FinanceTransferCreateMessage,
@@ -51,6 +58,33 @@ import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 const transferIdSchema = z.uuid();
 
 const createBodySchema = financeTransferCreateMessageSchema.omit({ actor: true });
+
+/** The transfer list query as it arrives over HTTP (numbers are strings). */
+const listQuerySchema = z
+  .object({
+    fromAccountId: z.uuid().optional(),
+    toAccountId: z.uuid().optional(),
+    status: transferStatusSchema.optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    sort: financeTransferSortSchema.default('transferDate_desc'),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+    cursor: z.string().min(1).optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    const verdict = financeTransfersListMessageSchema.safeParse(query);
+    if (verdict.success) return;
+    for (const issue of verdict.error.issues) {
+      context.addIssue({
+        code: 'custom',
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  });
+type ListQuery = z.infer<typeof listQuerySchema>;
 
 @ApiTags('finance')
 @ApiBearerAuth('authAccessToken')
@@ -97,16 +131,50 @@ export class TransfersController {
     summary: 'List transfers, newest first',
     description:
       'Paged; filter by either account, status and an inclusive `transferDate` ' +
-      'range. `total` counts the filtered rows.',
+      'range. `sort` picks transferDate_desc (default), transferDate_asc, ' +
+      'amount_desc or amount_asc (the source `fromAmount`). Send the previous ' +
+      '`nextCursor` back as `cursor` for a keyset page instead of a deep ' +
+      '`offset`; `nextCursor: null` means the last page. `cursor` cannot be ' +
+      'combined with `offset`. `total` counts the filtered rows.',
+  })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    schema: {
+      type: 'string',
+      enum: [
+        'transferDate_desc',
+        'transferDate_asc',
+        'amount_desc',
+        'amount_asc',
+      ],
+      default: 'transferDate_desc',
+    },
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+  })
+  @ApiQuery({
+    name: 'offset',
+    required: false,
+    schema: { type: 'integer', minimum: 0, default: 0 },
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    schema: { type: 'string' },
+    description: 'The `nextCursor` of the previous page.',
   })
   async list(
-    @Query(new ZodValidationPipe(financeTransfersListMessageSchema))
-    query: FinanceTransfersListMessage,
+    @Query(new ZodValidationPipe(listQuerySchema)) query: ListQuery,
   ): Promise<Omit<FinanceTransfersListResponse, 'ok'>> {
+    const payload: FinanceTransfersListMessage = query;
     const response = await this.rpc.call<FinanceTransfersListResponse>({
       queue: FINANCE_TRANSFERS_LIST_RPC,
       request: financeTransfersListMessageSchema,
-      payload: query,
+      payload,
       response: financeTransfersListResponseSchema,
     });
     return {
@@ -114,6 +182,7 @@ export class TransfersController {
       total: response.total,
       limit: response.limit,
       offset: response.offset,
+      nextCursor: response.nextCursor ?? null,
     };
   }
 

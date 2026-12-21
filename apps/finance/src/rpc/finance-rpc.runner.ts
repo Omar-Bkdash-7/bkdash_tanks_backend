@@ -33,7 +33,11 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import { OutboxService, OutboxWorker } from '@bkdash/outbox';
+import {
+  OutboxService,
+  OutboxWorker,
+  PostgresOutboxWakeup,
+} from '@bkdash/outbox';
 import type { ChannelModel } from 'amqplib';
 import type { Logger as PinoLogger } from 'pino';
 import { AccountsService } from '../accounts/accounts.service.js';
@@ -173,9 +177,13 @@ export class FinanceRpcRunner {
     await setupTopology(eventsChannel, { bindings: [] });
 
     const publisher = new EventPublisher({ channel: eventsChannel });
+    const wakeup = this.prisma.connectionString
+      ? new PostgresOutboxWakeup({ url: this.prisma.connectionString })
+      : undefined;
     const outboxWorker = new OutboxWorker({
       client: this.prisma,
       publisher,
+      ...(wakeup ? { wakeup } : {}),
       ...(this.logger
         ? {
             onError: (error: unknown) => {
@@ -203,11 +211,11 @@ export class FinanceRpcRunner {
       { queue: FINANCE_INVENTORY_QUEUE, dlq: FINANCE_INVENTORY_DLQ },
     ];
     const ledgerConsumers: Array<{
-      channel: Awaited<ReturnType<typeof connection.createChannel>>;
+      channel: Awaited<ReturnType<typeof connection.createConfirmChannel>>;
       consumer: FinanceEventsConsumer;
     }> = [];
     for (const [index, target] of ledgerTargets.entries()) {
-      const ledgerChannel = await connection.createChannel();
+      const ledgerChannel = await connection.createConfirmChannel();
       ledgerChannel.on('error', (err: Error) => {
         this.logger?.error(
           { err: err.message, queue: target.queue },

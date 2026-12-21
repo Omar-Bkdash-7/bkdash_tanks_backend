@@ -26,9 +26,11 @@ Rules for the libraries under `libs/`. They apply to every service.
 
 ### outbox
 
-- `OutboxService.add(tx, event)` writes in the business transaction; the row id equals the event id.
-- The worker polls every second. In one interactive transaction it selects due rows with `FOR UPDATE SKIP LOCKED` (`published_at IS NULL` and `next_attempt_at` null or due, ordered by `occurred_at`, small batch), publishes with confirm and marks them published. Raw queries return snake_case columns, so they are mapped explicitly.
-- On failure it increments `attempts` and sets `next_attempt_at` with backoff 5 s, 30 s, 5 min, 30 min, 2 h. It stops gracefully on shutdown.
+- `OutboxService.add(tx, event)` writes in the business transaction; the row id equals the event id. The same statement calls `pg_notify('bkdash_outbox_events', '')` through a data-modifying CTE, so Postgres delivers the wakeup only if the transaction commits.
+- The worker is event-driven: an optional `OutboxWakeupSource` (Postgres `LISTEN`/`NOTIFY` on a dedicated connection in production) wakes it immediately on commit; listener failures are reported and reconnect with exponential backoff. An idle safety poll still runs, exponentially backing off from 1 s to 30 s (`maxPollIntervalMs`) to catch missed notifications or direct inserts; work or a wakeup resets it. Without a wakeup source polling stays at `pollIntervalMs`.
+- One short `FOR UPDATE SKIP LOCKED` statement claims due rows (`published_at IS NULL`, `next_attempt_at` null or due, ordered by `occurred_at`, batch 1..200, default 50) and advances `next_attempt_at` to a short lease deadline (default 30 s). No transaction or row lock is held across broker confirms. Raw queries return snake_case columns, so they are mapped explicitly.
+- Publishes with confirm in bounded parallel across aggregates (default 8, max 32 concurrent groups) while rows of one aggregate confirm sequentially in `occurred_at` order, then marks each row published (or records the failure with backoff) in a lease-fenced update. A full batch yields once and drains the next batch immediately. A crash mid-publish leaves the row invisible until the lease expires; duplicates are safe because consumers are idempotent.
+- On failure it increments `attempts` and sets `next_attempt_at` with backoff 5 s, 30 s, 5 min, 30 min, 2 h (configurable in tests). The loop sleeps only until the earliest retry deadline. It stops gracefully on shutdown: wakes any sleep, stops listening and waits for the in-flight drain.
 
 ### idempotent consumer
 

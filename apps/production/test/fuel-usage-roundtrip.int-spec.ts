@@ -199,12 +199,12 @@ describe('fuel usage and inventory (cross-service)', () => {
     }
 
     const outbox = new OutboxService();
-    runConsumer = new ProductionRunConsumer(channel, {
+    runConsumer = new ProductionRunConsumer(confirmChannel, {
       client: inventoryPrisma,
       engine: new StockEngine(outbox),
       outbox,
     });
-    repliesConsumer = new InventoryRepliesConsumer(channel, {
+    repliesConsumer = new InventoryRepliesConsumer(confirmChannel, {
       client: productionPrisma,
     });
     fuel = new FuelService({ prisma: productionPrisma, outbox, items: resolver });

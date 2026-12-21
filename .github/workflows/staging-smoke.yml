@@ -1,0 +1,85 @@
+# Staging smoke gate (task 1.9 / P0.9 follow-up).
+#
+# The kind deploy smoke in deploy-smoke.yml proves a pull request on a fresh
+# cluster. This workflow proves the *deployed* staging stage over HTTPS after
+# its nightly reset: the same scripts/smoke-staging.sh a developer runs by hand,
+# now part of the CI pipeline on a schedule and on demand.
+#
+# It runs at 02:45 UTC, after the 02:00 UTC staging-reset CronJob (its
+# activeDeadlineSeconds is 40 minutes), so the walk sees the freshly seeded
+# accounts and mailbox. Every credential comes from repository secrets, never
+# from this file. A missing STAGING_BASE_URL makes the job skip with a notice
+# instead of failing red on a repository that has no staging stage yet.
+name: Staging smoke
+
+on:
+  schedule:
+    - cron: "45 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-smoke
+  cancel-in-progress: false
+
+jobs:
+  staging-smoke:
+    name: Staging smoke (P0.9)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the staging configuration
+        id: config
+        env:
+          STAGING_BASE_URL: ${{ secrets.STAGING_BASE_URL }}
+        run: |
+          if [ -z "$STAGING_BASE_URL" ]; then
+            echo "::notice::STAGING_BASE_URL secret is not set; skipping the staging smoke."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            printf 'Staging smoke skipped: `STAGING_BASE_URL` is not configured.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "staging smoke target: $STAGING_BASE_URL"
+          fi
+
+      - name: Run the staging smoke
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          STAGING_BASE_URL: ${{ secrets.STAGING_BASE_URL }}
+          STAGING_MAILBOX_URL: ${{ secrets.STAGING_MAILBOX_URL }}
+          STAGING_MAILBOX_TOKEN: ${{ secrets.STAGING_MAILBOX_TOKEN }}
+          STAGING_OTP_SUPPORT_URL: ${{ secrets.STAGING_OTP_SUPPORT_URL }}
+          STAGING_INSECURE_TLS: ${{ vars.STAGING_INSECURE_TLS }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          SALES_EMAIL: ${{ secrets.SALES_EMAIL }}
+          WAREHOUSE_EMAIL: ${{ secrets.WAREHOUSE_EMAIL }}
+          PRODUCTION_EMAIL: ${{ secrets.PRODUCTION_EMAIL }}
+          HR_EMAIL: ${{ secrets.HR_EMAIL }}
+          FINANCE_EMAIL: ${{ secrets.FINANCE_EMAIL }}
+          PENDING_CUSTOMER_EMAIL: ${{ secrets.PENDING_CUSTOMER_EMAIL }}
+          ACTIVE_CUSTOMER_EMAIL: ${{ secrets.ACTIVE_CUSTOMER_EMAIL }}
+          BLOCKED_CUSTOMER_EMAIL: ${{ secrets.BLOCKED_CUSTOMER_EMAIL }}
+          DISPOSABLE_EMAIL: ${{ secrets.DISPOSABLE_EMAIL }}
+        run: bash scripts/smoke-staging.sh
+
+      # Basic alert route for the scheduled check: a failed smoke posts the same
+      # JSON webhook shape the staging reset watchdog uses. Without the secret
+      # the failed GitHub run (and its notification) is the signal.
+      - name: Notify the alert webhook on failure
+        if: failure()
+        env:
+          STAGING_ALERT_WEBHOOK_URL: ${{ secrets.STAGING_ALERT_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$STAGING_ALERT_WEBHOOK_URL" ]; then
+            echo "STAGING_ALERT_WEBHOOK_URL is not set; the failed run is the notification."
+            exit 0
+          fi
+          payload="$(node -e 'process.stdout.write(JSON.stringify({text: `[bkdash staging] smoke failed: ${process.env.RUN_URL}`, source: "bkdash-staging-smoke", severity: "critical"}))')"
+          curl -fsS -X POST -H 'content-type: application/json' \
+            --data "$payload" "$STAGING_ALERT_WEBHOOK_URL" || true

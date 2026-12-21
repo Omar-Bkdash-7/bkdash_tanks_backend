@@ -19,19 +19,19 @@ missing before the merge. Read the verdict table first, then the update.
 
 | gate | status | short reason |
 | --- | --- | --- |
-| P0.1 — generated, enforced OpenAPI | **partial** | 151 operations and 153 named components; every request body and success response is a `$ref`, and the generator rejects unnamed bodies. `Idempotency-Key` still covers 13 of 82 mutations, `servers` is one localhost origin, and Redocly has two unused health components plus that server warning. |
+| P0.1 — generated, enforced OpenAPI | **partial** | 153 operations and 154 named components; every request body and success response is a `$ref`, and the generator rejects unnamed bodies. `Idempotency-Key` covers 78 of 84 mutations with 6 reasoned exemptions; `servers` is one localhost origin. Redocly reports 0 errors and 1 warning (the localhost `servers` entry); no unused health components remain. |
 | P0.2 — stable localisable errors | **done** | 150 catalogued codes, validation issues carry `{path, code, message}`, the enumeration test walks every contract reason, and the three `invalid` fallbacks are closed. The 409-vs-422 classification is an open product decision, not an uncatalogued code. |
 | P0.3 — exchange-rate routes | **done** (2026-12-05 evidence pass) | server-side FX pricing (ADR-087), `/current` alias and keyset `/history`. The history now has an HTTP e2e, a Postgres integration spec and `EXPLAIN` evidence with the `(effective_at DESC, id DESC)` index, and the route's `limit` works over HTTP (it answered 400 before). The one remaining deviation is a product decision: sales readers still need `finance:read`. |
 | P0.4 — config and version endpoint | **done as scoped** | strong ETag/304, config-owned money and pagination scales, and `auth.otpResendIntervalSeconds` published and consumed by mobile. Fields with no consumer are deliberately deferred. |
 | P0.5 — customer order hardening | **done** | privileged order fields are refused with `422 forbidden_field`, `/me` carries `provisioning`, and the per-state `/me/*` matrix is published and tested. |
 | P0.6 — read models | **implemented, evidence gaps** | expenses, transfers, customer exposure and receivables aging are in the contract; expenses/transfers have e2e, exposure/aging do not, and no `EXPLAIN` was recorded. The optional `/me` invoice/payment history was not added. |
-| P0.7 — push channel | **not implemented** | no device registry or push provider. The gate is explicitly deferred/optional. |
+| P0.7 — push channel | **done** (2026-12-20, task 1.11) | `POST /v1/devices`, `DELETE /v1/devices/{id}`, notification `devices` registry, Firebase Admin sender (conditional on credentials), fake-provider tests and no-PII payload guard. See `p0.7-verification.md`. |
 | P0.8 — customer account deletion | **done** | `DELETE /v1/me`, anonymisation, full session revocation, ledger retention and both refusals are covered by unit, integration and e2e tests, all green in #47. |
 | P0.9 — staging for mobile | **partial — code exists, acceptance missing** | staging overlay, host/TLS replacements, render gate, smoke script and runbook exist. No nightly reset, no seeded role accounts or demo data, the smoke does not cover every role/state or `/v1/auth/me`, CI still accepts the default `staging.example.invalid` host, and nothing has run against a real stage. |
 
-P0.2, P0.4, P0.5 and P0.8 are done. P0.3 and P0.6 are implemented but need the
-listed evidence before they can be called fully verified. P0.1 and P0.9 remain
-open; P0.7 is deferred/optional.
+P0.2, P0.4, P0.5, P0.7 and P0.8 are done. P0.3 and P0.6 are implemented but
+need the listed evidence before they can be called fully verified. P0.1 and
+P0.9 remain open.
 
 ## Post-#47 update
 
@@ -42,18 +42,18 @@ squash commit is `ea7044f`.
 
 | item | after #47 |
 | --- | --- |
-| contract | 151 operations, 114 paths, 153 named components, 0 inline request bodies, 0 inline success responses, 0 dangling `$ref`s |
+| contract | 153 operations, 116 paths, 154 named components, 0 inline request bodies, 0 inline success responses, 0 dangling `$ref`s (snapshot regenerated 2026-12-20, task 1.11) |
 | errors | 150 codes in `error-codes.json`; the docs table has the same 150 |
-| idempotency | 13 of 82 mutations document `Idempotency-Key`; all 13 are sales/finance |
-| lint | Redocly 0 errors / 3 warnings: the localhost `servers` entry and two unused `HealthController_ready_*` components |
+| idempotency | 78 of 84 mutations document `Idempotency-Key`; 6 reasoned exemptions |
+| lint | Redocly 0 errors / 1 warning: only the localhost `servers` entry; no unused health components remain |
 | config | `auth.otpResendIntervalSeconds` is published; mobile PR #23 consumes it |
 | customer orders | `422 forbidden_field` for every server-owned field; `/me` provisioning; per-state matrix tested |
 | deletion | `DELETE /v1/me` with anonymisation, revocation, ledger retention and both refusals; e2e green |
 | staging | 4,594-line render with 0 Secrets, 0 TLS placeholders, 89 namespace assignments and 15 inherited CronJobs; no staging reset |
 
-The remaining P0.1 work is bounded: either wire `Idempotency-Key` on every
-mutation or get the owner to accept a documented exception list, then remove
-the two unused health components and fill `servers` when a real host exists.
+The remaining P0.1 work is bounded: fill `servers` when a real host exists.
+`Idempotency-Key` now covers every non-exempt mutation (78 of 84, with 6
+reasoned exemptions), and the unused health components are pruned.
 The remaining P0.9 work is the nightly reset, role/demo seeding, extended
 smoke and a real staging walk; the last item needs owner-supplied hostname,
 TLS issuer, secrets, mailbox and image digests.
@@ -273,9 +273,9 @@ the lists, and the customer app has no invoice/payment history.
 
 ## P0.7 — push notification channel
 
-No `/v1/devices` route, no device registry model, and no push provider or
-sender exist. The gate is marked deferred/optional in the plan, so this is a
-recorded non-start rather than a regression.
+Implemented in task 1.11 (2026-12-20); evidence is in
+[`p0.7-verification.md`](p0.7-verification.md). The pre-#47 audit below records
+the gap this work closed.
 
 ## P0.8 — customer account deletion
 
@@ -359,8 +359,8 @@ Post-#47 re-run on `main` @ `ea7044f`:
 | --- | --- |
 | `npm run openapi:check` | pass, 1 test |
 | `npm run errors:check` | pass, 1 test |
-| `python3` contract count | 114 paths, 151 operations, 82 mutations, 13 with `Idempotency-Key`, 153 schemas |
-| `npx @redocly/cli@2.87.0 lint docs/openapi/openapi.json` | 0 errors, 3 warnings (localhost `servers`, two unused `HealthController_ready_*`) |
+| contract count (current snapshot) | 116 paths, 153 operations, 84 mutations, 78 with `Idempotency-Key` (6 exemptions), 154 schemas, 0 dangling `$ref`s |
+| `npx @redocly/cli@2.87.0 lint docs/openapi/openapi.json` | 0 errors, 1 warning (localhost `servers`); no unused health components |
 | error catalogue vs docs table | 150 codes on both sides, no missing or extra row |
 | `kubectl kustomize deploy/k8s/overlays/staging` | 4,594 lines, 0 Secrets, 0 TLS placeholders, 89 `bkdash-staging` namespace assignments, 15 inherited CronJobs |
 | `bash -n scripts/smoke-staging.sh` | pass |
@@ -379,8 +379,9 @@ accepting connections; the same source and commands were used.
 - **Nothing was verified against a deployed staging origin**, because the
   owner has not supplied a real hostname, TLS issuer, Secrets, mailbox or image
   digests. The overlay was rendered and inspected, not deployed.
-- **Push delivery (P0.7) was not exercised**, because no device registry or
-  sender exists.
+- **Real push delivery (P0.7) was not exercised** (no Firebase credentials or
+  device here); the provider seam was tested with a fake sender. Device
+  registration/removal routes and push event routing have automated tests.
 - **Load, latency and rate-limit behaviour were not re-measured**; the M7
   verification records remain the evidence for those.
 - **Arabic error copy was checked for presence, not for translation quality.**
@@ -390,11 +391,9 @@ accepting connections; the same source and commands were used.
 
 ## Next work this audit points at
 
-1. P0.1: cover the remaining mutations with `Idempotency-Key` or get the owner
-   to accept a documented exception list; remove or reference the two unused
-   `HealthController_ready_*` components; fill `servers` once a real host
-   exists. The rest of P0.1 (named schemas, generator gate, lint errors) is
-   done.
+1. P0.1: fill `servers` once a real host exists. The rest of P0.1 (named
+   schemas, generator gate, lint errors, idempotency coverage with documented
+   exemptions, pruned unused components) is done.
 2. P0.3: add an e2e for `/exchange-rates/history` (paging, bounds, future-dated
    rows) and settle the sales-reader `finance:read` deviation with the owner.
 3. P0.6: add e2e for customer exposure and receivables aging, then record
@@ -403,5 +402,5 @@ accepting connections; the same source and commands were used.
    role/demo seeding; deterministic OTP through the staging mailbox; extend the
    smoke to every role/state and `/v1/auth/me`; reject the default host in CI;
    then deploy and walk a real stage.
-5. P0.7 remains deferred/optional; do not implement it without an explicit
-   product decision.
+5. P0.7 is implemented (task 1.11); mobile client registration remains a
+   frontend follow-up.

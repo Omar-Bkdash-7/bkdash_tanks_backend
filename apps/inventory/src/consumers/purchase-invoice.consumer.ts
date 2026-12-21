@@ -47,16 +47,18 @@ export class PurchaseInvoiceConsumer extends IdempotentConsumer {
   private readonly outbox: OutboxService;
 
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     options: {
       client: PrismaService;
       engine: StockEngine;
       outbox: OutboxService;
+      prefetch?: number;
     },
   ) {
     super(channel, INVENTORY_PROCUREMENT_QUEUE, INVENTORY_PROCUREMENT_DLQ, {
       consumerName: 'inventory-purchase-invoice',
       client: options.client,
+      prefetch: options.prefetch,
     });
     this.engine = options.engine;
     this.outbox = options.outbox;

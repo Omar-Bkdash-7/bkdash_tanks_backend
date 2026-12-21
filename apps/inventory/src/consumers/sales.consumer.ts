@@ -77,18 +77,20 @@ export class SalesConsumer extends IdempotentConsumer {
   private readonly engine: StockEngine;
 
   constructor(
-    channel: import('amqplib').Channel,
+    channel: import('amqplib').ConfirmChannel,
     options: {
       client: PrismaService;
       outbox: OutboxService;
       reservations?: ReservationsService;
       invoices?: InvoiceIssueService;
       engine?: StockEngine;
+      prefetch?: number;
     },
   ) {
     super(channel, INVENTORY_SALES_QUEUE, INVENTORY_SALES_DLQ, {
       consumerName: 'inventory-sales-order',
       client: options.client,
+      prefetch: options.prefetch,
     });
     this.reservations = options.reservations ?? new ReservationsService();
     this.invoices = options.invoices ?? new InvoiceIssueService();

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decodeCursor, encodeCursor } from './cursor.js';
 
 /**
  * The finance RPCs of docs/tasks/m5.md M5.5 (`finance.accounts.*`,
@@ -490,6 +491,71 @@ export type FinanceExpenseGetResponse = z.infer<
   typeof financeExpenseGetResponseSchema
 >;
 
+/** Explicit orderings of the expense list; the default is newest first. */
+export const financeExpenseSortSchema = z.enum([
+  'expenseDate_desc',
+  'expenseDate_asc',
+  'amount_desc',
+  'amount_asc',
+]);
+export type FinanceExpenseSort = z.infer<typeof financeExpenseSortSchema>;
+
+export type FinanceExpenseCursor =
+  | {
+      sort: 'expenseDate_desc' | 'expenseDate_asc';
+      expenseDate: string;
+      createdAt: string;
+      id: string;
+    }
+  | { sort: 'amount_desc' | 'amount_asc'; amount: string; id: string };
+
+const cursorAmountSchema = z.string().regex(/^\d{1,16}(\.\d{1,2})?$/);
+
+/** Keyset cursor for the expense list, tagged with the ordering it came from. */
+export function encodeExpenseCursor(
+  row: Pick<ExpenseSnapshot, 'expenseId' | 'expenseDate' | 'createdAt' | 'amount'>,
+  sort: FinanceExpenseSort,
+): string {
+  if (sort === 'amount_desc' || sort === 'amount_asc') {
+    return encodeCursor([sort, row.amount, row.expenseId]);
+  }
+  return encodeCursor([sort, row.expenseDate, row.createdAt, row.expenseId]);
+}
+
+export function decodeExpenseCursor(
+  cursor: string,
+): FinanceExpenseCursor | null {
+  const parts = decodeCursor(cursor);
+  if (parts === null) return null;
+  const sort = financeExpenseSortSchema.safeParse(parts[0]);
+  if (!sort.success) return null;
+  if (sort.data === 'amount_desc' || sort.data === 'amount_asc') {
+    if (parts.length !== 3) return null;
+    const [, amount, id] = parts;
+    if (amount === undefined || !cursorAmountSchema.safeParse(amount).success) {
+      return null;
+    }
+    if (id === undefined || !z.uuid().safeParse(id).success) return null;
+    return { sort: sort.data, amount, id };
+  }
+  if (parts.length !== 4) return null;
+  const [, expenseDate, createdAt, id] = parts;
+  if (
+    expenseDate === undefined ||
+    !z.iso.date().safeParse(expenseDate).success ||
+    createdAt === undefined ||
+    id === undefined
+  ) {
+    return null;
+  }
+  const created = new Date(createdAt);
+  if (Number.isNaN(created.getTime()) || created.toISOString() !== createdAt) {
+    return null;
+  }
+  if (!z.uuid().safeParse(id).success) return null;
+  return { sort: sort.data, expenseDate, createdAt, id };
+}
+
 export const financeExpensesListMessageSchema = z
   .object({
     categoryId: z.uuid().optional(),
@@ -497,10 +563,25 @@ export const financeExpensesListMessageSchema = z
     status: expenseStatusSchema.optional(),
     from: dateSchema.optional(),
     to: dateSchema.optional(),
+    /** Explicit ordering; omitted = newest `expenseDate` first. */
+    sort: financeExpenseSortSchema.optional(),
     limit: z.int().min(1).max(200).default(50),
     offset: z.int().min(0).default(0),
+    /** Opaque keyset cursor from `nextCursor`; omitted = the first page. */
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (message) =>
+      message.cursor === undefined ||
+      decodeExpenseCursor(message.cursor)?.sort ===
+        (message.sort ?? 'expenseDate_desc'),
+    { message: '`cursor` is not a value this route issued for this sort', path: ['cursor'] },
+  )
+  .refine((message) => message.cursor === undefined || message.offset === 0, {
+    message: '`cursor` cannot be combined with `offset`',
+    path: ['offset'],
+  });
 
 export type FinanceExpensesListMessage = z.infer<
   typeof financeExpensesListMessageSchema
@@ -519,6 +600,8 @@ export const financeExpensesListResponseSchema = z
     total: z.int().min(0),
     limit: z.int(),
     offset: z.int(),
+    /** Cursor for the next page, or null when this page is the last one. */
+    nextCursor: z.string().nullable().optional(),
   })
   .strict();
 
@@ -849,6 +932,73 @@ export const FINANCE_TRANSFERS_LIST_RPC = 'finance.transfers.list';
  * and `to` alone an open end, so a screen can ask for "since the first of the
  * month" without inventing a second bound.
  */
+/** Explicit orderings of the transfer list; the default is newest first. */
+export const financeTransferSortSchema = z.enum([
+  'transferDate_desc',
+  'transferDate_asc',
+  'amount_desc',
+  'amount_asc',
+]);
+export type FinanceTransferSort = z.infer<typeof financeTransferSortSchema>;
+
+export type FinanceTransferCursor =
+  | {
+      sort: 'transferDate_desc' | 'transferDate_asc';
+      transferDate: string;
+      docNo: string;
+      id: string;
+    }
+  | { sort: 'amount_desc' | 'amount_asc'; amount: string; id: string };
+
+export function encodeTransferCursor(
+  row: Pick<
+    AccountTransferSnapshot,
+    'transferId' | 'transferDate' | 'docNo' | 'fromAmount'
+  >,
+  sort: FinanceTransferSort,
+): string {
+  if (sort === 'amount_desc' || sort === 'amount_asc') {
+    return encodeCursor([sort, row.fromAmount, row.transferId]);
+  }
+  return encodeCursor([
+    sort,
+    row.transferDate,
+    row.docNo,
+    row.transferId,
+  ]);
+}
+
+export function decodeTransferCursor(
+  cursor: string,
+): FinanceTransferCursor | null {
+  const parts = decodeCursor(cursor);
+  if (parts === null) return null;
+  const sort = financeTransferSortSchema.safeParse(parts[0]);
+  if (!sort.success) return null;
+  if (sort.data === 'amount_desc' || sort.data === 'amount_asc') {
+    if (parts.length !== 3) return null;
+    const [, amount, id] = parts;
+    if (amount === undefined || !cursorAmountSchema.safeParse(amount).success) {
+      return null;
+    }
+    if (id === undefined || !z.uuid().safeParse(id).success) return null;
+    return { sort: sort.data, amount, id };
+  }
+  if (parts.length !== 4) return null;
+  const [, transferDate, docNo, id] = parts;
+  if (
+    transferDate === undefined ||
+    !z.iso.date().safeParse(transferDate).success ||
+    docNo === undefined ||
+    docNo.length === 0 ||
+    id === undefined
+  ) {
+    return null;
+  }
+  if (!z.uuid().safeParse(id).success) return null;
+  return { sort: sort.data, transferDate, docNo, id };
+}
+
 export const financeTransfersListMessageSchema = z
   .object({
     fromAccountId: z.uuid().optional(),
@@ -856,10 +1006,25 @@ export const financeTransfersListMessageSchema = z
     status: transferStatusSchema.optional(),
     from: dateSchema.optional(),
     to: dateSchema.optional(),
+    /** Explicit ordering; omitted = newest `transferDate` first. */
+    sort: financeTransferSortSchema.optional(),
     limit: z.int().min(1).max(200).default(50),
     offset: z.int().min(0).default(0),
+    /** Opaque keyset cursor from `nextCursor`; omitted = the first page. */
+    cursor: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (message) =>
+      message.cursor === undefined ||
+      decodeTransferCursor(message.cursor)?.sort ===
+        (message.sort ?? 'transferDate_desc'),
+    { message: '`cursor` is not a value this route issued for this sort', path: ['cursor'] },
+  )
+  .refine((message) => message.cursor === undefined || message.offset === 0, {
+    message: '`cursor` cannot be combined with `offset`',
+    path: ['offset'],
+  });
 
 export type FinanceTransfersListMessage = z.infer<
   typeof financeTransfersListMessageSchema
@@ -878,6 +1043,8 @@ export const financeTransfersListResponseSchema = z
     total: z.int().min(0),
     limit: z.int(),
     offset: z.int(),
+    /** Cursor for the next page, or null when this page is the last one. */
+    nextCursor: z.string().nullable().optional(),
   })
   .strict();
 

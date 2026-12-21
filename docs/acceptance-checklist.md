@@ -21,7 +21,7 @@ item is a recorded fact, not a blank box.
 | Secret rotation walked | **Open** |
 | Backup / restore | **Open** — procedure written, never executed |
 | DLQ drill | **Open** — runbook written, never exercised |
-| Retention policy | **Open** |
+| Retention policy | **Partial** — job and policy written; owner sign-off open |
 | Permission review | **Partial** — public surface verified, role review open |
 | Test data separation | **Verified** |
 | Observability of the walk's paths | **Partial** |
@@ -150,12 +150,23 @@ Related runbook: `docs/runbooks/inventory-event-failed.md`.
 
 ## 5) Retention policy
 
-- [ ] **Open — a written retention policy exists and has an owner.** Nothing in
-      the repository states how long transactional data, identity/session data
-      (refresh-token families), logs, backups and the DLQ are kept, or what is
-      deleted at end of life.
-      *To close:* a short policy document with the periods, the reason for each,
-      and the data owner's name; reviewed by that owner.
+- [x] **A scheduled retention job exists and is verified.** The eight
+      `maintenance-<service>` CronJobs run `scripts/ops/maintenance.mjs` nightly
+      (03:10–03:45), deleting in 5,000-row batches: published `outbox_events`
+      older than 30 days, `processed_messages` older than 14 days, expired
+      `idempotency_keys`, plus expired `refresh_tokens` and 90-day `auth_events`
+      in auth. Evidence: ADR-072 and
+      `docs/tasks/verification/m6.4-verification.md` (script and all thirteen
+      CronJobs succeeded on kind). The retention indexes in the
+      `20261220000000_retention_indexes` migrations keep each batch delete
+      index-backed.
+- [x] **A written retention policy exists.** `docs/runbooks/data-retention.md`
+      states the periods for application tables, backups and broker
+      definitions, logs and the DLQ, and names the platform/product owner roles.
+- [ ] **Open — the policy has a named owner and a review record.** The policy
+      document exists, but the data owner has not signed it off with a name and
+      date. *To close:* review `docs/runbooks/data-retention.md` with the product
+      owner and record the name and date here.
 
 ## 6) Restore plan
 

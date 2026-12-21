@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Channel } from 'amqplib';
+import type { ConfirmChannel } from 'amqplib';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { newEventId, type EventEnvelope } from '@bkdash/contracts';
@@ -167,7 +167,7 @@ describe('production run consumption (integration)', () => {
       ]),
     );
 
-    consumer = new TestableConsumer({} as Channel, {
+    consumer = new TestableConsumer({} as ConfirmChannel, {
       client: prisma,
       engine: new StockEngine(outbox),
       outbox,

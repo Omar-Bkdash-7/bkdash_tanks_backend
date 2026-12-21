@@ -9,8 +9,10 @@ import { makeEventEnvelope, newEventId, type EventEnvelope } from '@bkdash/contr
 import { EventPublisher, setupTopology, type TopologyBinding } from '@bkdash/messaging';
 import {
   IdempotentConsumer,
+  OUTBOX_NOTIFY_CHANNEL,
   OutboxService,
   OutboxWorker,
+  PostgresOutboxWakeup,
   type IdempotentConsumerOptions,
   type OutboxPublisher,
   type OutboxScope,
@@ -39,7 +41,9 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
  *    the row is published once the backoff clears;
  * 4. `IdempotentConsumer` applies a delivered event exactly once — duplicate
  *    deliveries are skipped, and a failing effect retries to a clean first
- *    application (dedupe row and effect in the same transaction).
+ *    application (dedupe row and effect in the same transaction);
+ * 5. a committed row wakes an idle worker immediately through Postgres
+ *    LISTEN/NOTIFY, even when the safety poll interval is 30 s.
  */
 describe('transactional outbox + idempotent consumer (integration)', () => {
   let app: INestApplication;
@@ -342,6 +346,58 @@ describe('transactional outbox + idempotent consumer (integration)', () => {
     expect(attemptsMade.every((candidate) => candidate.id === event.id)).toBe(true);
   });
 
+  it('a committed row wakes an idle worker through LISTEN/NOTIFY before the safety poll', async () => {
+    const bindings: TopologyBinding[] = [
+      { consumer: 'c5', producer: 't5', patterns: ['t5.order.created.v1'] },
+    ];
+    await setupTopology(channel, { bindings, retryDelaysMs: [100, 200, 300] });
+
+    const wakeup = new PostgresOutboxWakeup({ url: postgres.url });
+    const worker = new OutboxWorker({
+      client: prisma,
+      publisher: confirmedPublisher(),
+      wakeup,
+      pollIntervalMs: 30_000,
+      maxPollIntervalMs: 30_000,
+      backoffDelaysMs: [100, 200, 300],
+    });
+    worker.start();
+    try {
+      // Wait until the dedicated LISTEN session is registered (an initial
+      // catch-up wake already ran at that point).
+      await waitFor('LISTEN listener active', async () =>
+        (await countRows(
+          `SELECT COUNT(*)::int AS n FROM pg_stat_activity
+           WHERE query = $1 AND state = 'idle'`,
+          `LISTEN ${OUTBOX_NOTIFY_CHANNEL}`,
+        )) >= 1,
+      );
+      const event = makeEventEnvelope({
+        type: 't5.order.created.v1',
+        version: 1,
+        producer: 't5',
+        occurredAt: new Date().toISOString(),
+        correlationId: 'corr-notify',
+        actor: { role: 'clerk' },
+        data: { orderId: 'ord-notify' },
+      });
+      await seedEvent(event, { aggregateType: 'Order', aggregateId: event.id });
+
+      // The safety poll is 30 s away; only NOTIFY delivers the row promptly.
+      await waitFor(
+        'row published by wakeup',
+        async () =>
+          (await publishedCount('t5.order.created.v1')) === 1,
+        5_000,
+      );
+      const messages = await drainQueue('c5.t5');
+      expect(messages).toHaveLength(1);
+      expect(messages[0].id).toBe(event.id);
+    } finally {
+      await worker.stop();
+    }
+  });
+
   it('the idempotent consumer applies a delivered event exactly once', async () => {
     const bindings: TopologyBinding[] = [
       { consumer: 'c4', producer: 't4', patterns: ['t4.order.status-changed.v1'] },
@@ -358,7 +414,7 @@ describe('transactional outbox + idempotent consumer (integration)', () => {
 
     class AuditConsumer extends IdempotentConsumer {
       constructor(
-        consumerChannel: Channel,
+        consumerChannel: ConfirmChannel,
         options: IdempotentConsumerOptions,
       ) {
         super(consumerChannel, 'c4.t4', 'c4.t4.dlq', options);
@@ -393,7 +449,7 @@ describe('transactional outbox + idempotent consumer (integration)', () => {
       }
     }
 
-    const consumer = new AuditConsumer(channel, {
+    const consumer = new AuditConsumer(confirmChannel, {
       consumerName: 'inventory-stock',
       client: prisma,
       retryDelaysMs: [100, 200, 300],

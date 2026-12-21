@@ -1,0 +1,66 @@
+# Prometheus alerting rules (task 1.9 / ADR-077 follow-up).
+#
+# The dashboards stay for diagnosis; these rules turn the same signals into
+# pages through Alertmanager. Thresholds are deliberately simple and visible:
+# a service that cannot be scraped for 2 minutes, a 5xx ratio above 5% for 5
+# minutes, an outbox row older than 5 minutes, or any dead-letter message.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alert-rules
+  labels:
+    app.kubernetes.io/name: prometheus
+data:
+  bkdash-alerts.yml: |
+    groups:
+      - name: bkdash-service
+        rules:
+          - alert: BkdashServiceDown
+            expr: up == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "bkdash target {{ $labels.service }} is down"
+              description: >-
+                Prometheus has failed to scrape {{ $labels.instance }}
+                ({{ $labels.job }}) for 2 minutes.
+
+          - alert: BkdashHigh5xxRatio
+            expr: >-
+              sum by (service) (rate(bkdash_http_requests_total{status=~"5.."}[5m]))
+              /
+              clamp_min(sum by (service) (rate(bkdash_http_requests_total[5m])), 0.0001)
+              > 0.05
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "bkdash {{ $labels.service }} has a high 5xx ratio"
+              description: >-
+                More than 5% of HTTP requests to {{ $labels.service }} returned
+                a 5xx response for 5 minutes.
+
+      - name: bkdash-messaging
+        rules:
+          - alert: BkdashOutboxLag
+            expr: max by (service) (bkdash_outbox_oldest_unpublished_seconds) > 300
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "bkdash {{ $labels.service }} outbox is behind"
+              description: >-
+                The oldest unpublished outbox row in {{ $labels.service }} is
+                older than 5 minutes.
+
+          - alert: BkdashDlqNotEmpty
+            expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*\\.dlq"}) > 0
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "bkdash dead-letter queue {{ $labels.queue }} has messages"
+              description: >-
+                Queue {{ $labels.queue }} has held at least one message for 5
+                minutes. Follow docs/runbooks/dlq.md before replaying.

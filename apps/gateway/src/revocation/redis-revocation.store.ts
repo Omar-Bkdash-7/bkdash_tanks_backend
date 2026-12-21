@@ -1,4 +1,4 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import {
   revokedSidKey,
@@ -6,6 +6,11 @@ import {
   type SessionRevocationStore,
 } from './revocation.store.js';
 import type { Logger as PinoLogger } from 'pino';
+import {
+  resolveGatewayRedis,
+  waitForRedisReady,
+  type GatewayRedisConnection,
+} from '../redis/gateway-redis.client.js';
 
 /**
  * The Redis-backed revocation store (docs/tasks/m1.md M1.8; docs/design/
@@ -24,26 +29,28 @@ export class RedisRevocationStore
   implements SessionRevocationStore, OnApplicationShutdown
 {
   private readonly redis: Redis;
+  private readonly ownsClient: boolean;
+  private readonly logger?: PinoLogger;
 
-  constructor(
-    options: { url: string },
-    private readonly logger?: PinoLogger,
-  ) {
-    this.redis = new Redis(options.url, {
-      maxRetriesPerRequest: 2,
-      connectTimeout: 5_000,
-      enableOfflineQueue: false,
-    });
+  constructor(options: GatewayRedisConnection, logger?: PinoLogger) {
+    const resolved = resolveGatewayRedis(options, logger);
+    this.redis = resolved.redis;
+    this.ownsClient = resolved.owned;
+    this.logger = options.logger ?? logger;
   }
 
-  /** Closes the connection (app shutdown). */
+  /** Closes the connection (only when this store owns it). */
   close(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   /** Nest shutdown hook (the instance is a registered provider). */
   onApplicationShutdown(): void {
-    this.redis.disconnect();
+    if (this.ownsClient) {
+      this.redis.disconnect();
+    }
   }
 
   /**
@@ -53,25 +60,7 @@ export class RedisRevocationStore
    * awaits this, and so do the int-specs.
    */
   whenReady(): Promise<void> {
-    if (this.redis.status === 'ready') {
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve, reject) => {
-      const cleanup = (): void => {
-        this.redis.off('ready', onReady);
-        this.redis.off('error', onError);
-      };
-      const onReady = (): void => {
-        cleanup();
-        resolve();
-      };
-      const onError = (error: Error): void => {
-        cleanup();
-        reject(error);
-      };
-      this.redis.once('ready', onReady);
-      this.redis.once('error', onError);
-    });
+    return waitForRedisReady(this.redis);
   }
 
   async revokeSid(sid: string, ttlMs: number): Promise<void> {

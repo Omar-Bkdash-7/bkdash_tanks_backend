@@ -251,7 +251,16 @@ jobs:
           node --check scripts/seed-staging.mjs
           node --check scripts/check-staging-reset.mjs
           node --check scripts/lib/redis-client.mjs
+          node --check scripts/ops/maintenance.mjs
           bash -n scripts/smoke-staging.sh
+
+      # Task 1.9. The opt-in observability stack carries Prometheus alert
+      # rules and Alertmanager; a broken alert manifest must fail the PR even
+      # though the stack is not part of the dev overlay.
+      - name: Validate the observability overlay
+        run: |
+          kubectl kustomize deploy/k8s/base/observability \
+            | kubeconform -strict -ignore-missing-schemas -summary
 
       # P0.9. The staging overlay carries the hostname and the TLS issuer as
       # placeholders that `replacements` fill in. Two things must hold in the
