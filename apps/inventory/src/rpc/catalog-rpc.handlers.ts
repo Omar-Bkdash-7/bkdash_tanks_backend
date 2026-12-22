@@ -4,6 +4,8 @@ import {
   parseCategoryUpdateMessage,
   parseItemArchiveMessage,
   parseItemCreateMessage,
+  parseItemImageUploadMessage,
+  parseItemImagesMessage,
   parseItemResolveMessage,
   parseItemUpdateMessage,
   parseItemsListMessage,
@@ -13,6 +15,8 @@ import {
   type CategoryUpdateResponse,
   type ItemArchiveResponse,
   type ItemCreateResponse,
+  type ItemImageUploadResponse,
+  type ItemImagesResponse,
   type ItemResolveResponse,
   type ItemUpdateResponse,
   type ItemsListResponse,
@@ -68,6 +72,14 @@ export class ItemsRpcHandlers {
 
   async handleResolve(raw: unknown): Promise<ItemResolveResponse> {
     return this.items.resolve(parseItemResolveMessage(raw));
+  }
+
+  async handleImageUpload(raw: unknown): Promise<ItemImageUploadResponse> {
+    return this.items.uploadImage(parseItemImageUploadMessage(raw));
+  }
+
+  async handleImages(raw: unknown): Promise<ItemImagesResponse> {
+    return this.items.images(parseItemImagesMessage(raw));
   }
 }
 

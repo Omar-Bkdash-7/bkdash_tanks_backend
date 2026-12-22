@@ -2,6 +2,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { errorEntry, errorMessage } from '@bkdash/common';
@@ -113,6 +114,9 @@ export function throwRefusal(reason: string, message?: string): never {
   }
   if (UNPROCESSABLE.has(reason) || catalogued === 422) {
     throw new UnprocessableEntityException({ code: reason, message: text });
+  }
+  if (catalogued === 503) {
+    throw new ServiceUnavailableException({ code: reason, message: text });
   }
   // An unmapped reason is still a refusal, never a 500: 422 keeps the caller
   // from retrying a request the service will keep rejecting.

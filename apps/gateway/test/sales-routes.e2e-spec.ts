@@ -837,6 +837,8 @@ describe('gateway sales routes (e2e)', () => {
       currency: 'SYP',
       unitPrice: '15000',
       tiers: [{ minQty: '1', unitPrice: '15000' }],
+      imageKey: null,
+      imageUrl: null,
     });
     expect(catalog.body.items[0].availability).not.toBeNull();
     expect(
@@ -1170,11 +1172,17 @@ describe('gateway sales routes (e2e)', () => {
             reserved: string;
             available: string;
           } | null;
+          imageKey: string | null;
+          imageUrl: string | null;
         },
       ]),
     );
     // The unknown line is null, and ONLY it: the known item kept its balance.
     expect(byId.get(ghostItemId)?.availability).toBeNull();
+    expect(byId.get(ghostItemId)?.imageKey).toBeNull();
+    expect(byId.get(ghostItemId)?.imageUrl).toBeNull();
+    expect(byId.get(state.itemId)?.imageKey).toBeNull();
+    expect(byId.get(state.itemId)?.imageUrl).toBeNull();
     expect(byId.get(state.itemId)?.availability).not.toBeNull();
     expect(
       Number(byId.get(state.itemId)?.availability?.available),

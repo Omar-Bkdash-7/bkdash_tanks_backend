@@ -24,6 +24,8 @@ resources:
   - envoyproxy.yaml
   - gateway.yaml
   - httproute.yaml
+  # Private item-image reads: the signed bucket path goes to MinIO.
+  - httproute-media.yaml
   # The plain-HTTP side of the TLS story (M6.7): the redirect for the local
   # name, the traffic policies and the certificate the HTTPS listener uses.
   - httproute-redirect.yaml

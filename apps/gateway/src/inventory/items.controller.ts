@@ -21,12 +21,16 @@ import { z } from 'zod';
 import {
   INVENTORY_ITEMS_ARCHIVE_RPC,
   INVENTORY_ITEMS_CREATE_RPC,
+  INVENTORY_ITEMS_IMAGES_UPLOAD_RPC,
   INVENTORY_ITEMS_LIST_RPC,
   INVENTORY_ITEMS_UPDATE_RPC,
   itemArchiveMessageSchema,
   itemArchiveResponseSchema,
   itemCreateMessageSchema,
   itemCreateResponseSchema,
+  itemImageSchema,
+  itemImageUploadMessageSchema,
+  itemImageUploadResponseSchema,
   itemSnapshotSchema,
   itemTypeSchema,
   itemUpdateMessageSchema,
@@ -37,6 +41,9 @@ import {
   type AccessTokenClaims,
   type ItemCreateMessage,
   type ItemCreateResponse,
+  type ItemImage,
+  type ItemImageUploadMessage,
+  type ItemImageUploadResponse,
   type ItemSnapshot,
   type ItemUpdateMessage,
   type ItemUpdateResponse,
@@ -70,6 +77,10 @@ import { zodBodySchema } from '../http/api-schema.js';
 
 const itemListPageSchema = itemsListResponseSchema.omit({ ok: true });
 type ItemListPage = z.infer<typeof itemListPageSchema>;
+const itemResponseSchema = z.object({ item: itemSnapshotSchema }).strict();
+/** The upload body is the RPC message minus the actor the gateway injects. */
+const uploadItemImageBodySchema = itemImageUploadMessageSchema.omit({ actor: true });
+type UploadItemImageBody = z.infer<typeof uploadItemImageBodySchema>;
 
 const itemListQuerySchema = z
   .object({
@@ -157,7 +168,7 @@ export class ItemsController {
   })
   @ApiResponse({
     status: 200,
-    description: 'The page',
+    description: 'The page; every item carries imageKey/imageUrl (null when none)',
     schema: {
       type: 'object',
       required: ['items', 'total', 'limit', 'offset'],
@@ -175,6 +186,8 @@ export class ItemsController {
             name: 'Tank 1000 L',
             type: 'FINISHED_GOOD',
             unitCode: 'PCS',
+            imageKey: null,
+            imageUrl: null,
             isActive: true,
             version: 1,
           },
@@ -223,7 +236,11 @@ export class ItemsController {
     examples: { tank: { summary: 'A 1000 L tank', value: CREATE_ITEM_EXAMPLE } },
     schema: zodBodySchema(createItemBodySchema),
   })
-  @ApiResponse({ status: 201, description: 'The created item' })
+  @ApiResponse({
+    status: 201,
+    description: 'The created item',
+    schema: zodBodySchema(itemResponseSchema),
+  })
   @ApiResponse({ status: 409, description: 'SKU or barcode already used' })
   @ApiResponse({ status: 422, description: 'Unknown unit or category' })
   async create(
@@ -244,13 +261,63 @@ export class ItemsController {
     return { item: response.item };
   }
 
+  @Post('images')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions('inventory:adjust')
+  @ApiOperation({
+    summary: 'Upload an item image',
+    description:
+      'JPEG, PNG or WebP up to 5 MiB, as base64 JSON. Returns an `imageKey` ' +
+      'and a short-lived signed `imageUrl`; attach the key to an item with ' +
+      '`POST /items` or `PATCH /items/{itemId}`. The bucket stays private and ' +
+      'the signed URL expires after one hour.',
+  })
+  @ApiBody({ schema: zodBodySchema(uploadItemImageBodySchema) })
+  @ApiResponse({
+    status: 201,
+    description: 'The stored image key and its signed link',
+    schema: zodBodySchema(itemImageSchema),
+  })
+  @ApiResponse({ status: 422, description: 'invalid_body (not a JPEG, PNG or WebP image)' })
+  @ApiResponse({ status: 503, description: 'service_unavailable (object storage is unavailable)' })
+  async uploadImage(
+    @Body(new ZodValidationPipe(uploadItemImageBodySchema))
+    body: UploadItemImageBody,
+    @CurrentUser() claims: AccessTokenClaims | undefined,
+  ): Promise<ItemImage> {
+    const response = await this.rpc.call<ItemImageUploadResponse>({
+      queue: INVENTORY_ITEMS_IMAGES_UPLOAD_RPC,
+      request: itemImageUploadMessageSchema,
+      payload: {
+        ...body,
+        actor: actorOf(claims),
+      } satisfies ItemImageUploadMessage,
+      response: itemImageUploadResponseSchema,
+    });
+    if (!response.ok) {
+      throwRefusal(
+        response.reason,
+        response.reason === 'invalid_body'
+          ? 'The image must be a JPEG, PNG or WebP file of at most 5 MiB'
+          : undefined,
+      );
+    }
+    return response.image;
+  }
+
   @Patch(':itemId')
   @RequirePermissions('inventory:adjust')
   @ApiOperation({
     summary: 'Update an item',
     description:
       'Absent = unchanged, null = cleared. sku and unitCode are immutable ' +
-      'once the item has a movement (409).',
+      'once the item has a movement (409). Replacing or clearing imageKey ' +
+      'deletes the previous stored image on a best-effort basis.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated item',
+    schema: zodBodySchema(itemResponseSchema),
   })
   async update(
     @Param('itemId', new ZodValidationPipe(itemIdParamSchema)) itemId: string,
@@ -281,6 +348,11 @@ export class ItemsController {
   @ApiOperation({
     summary: 'Archive an item',
     description: 'Idempotent: archiving an archived item is still 200.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The archived item',
+    schema: zodBodySchema(itemResponseSchema),
   })
   async archive(
     @Param('itemId', new ZodValidationPipe(itemIdParamSchema)) itemId: string,

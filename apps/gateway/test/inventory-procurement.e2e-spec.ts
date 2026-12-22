@@ -260,7 +260,12 @@ describe('gateway inventory and procurement routes (e2e)', () => {
         minStockLevel: '2',
       })
       .expect(201);
-    expect(created.body.item).toMatchObject({ sku: 'E2E-RAW', version: 1 });
+    expect(created.body.item).toMatchObject({
+      sku: 'E2E-RAW',
+      version: 1,
+      imageKey: null,
+      imageUrl: null,
+    });
     state.itemId = created.body.item.itemId as string;
 
     const first = await http()
@@ -285,6 +290,57 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
     expect(after.body.items[0].name).toBe('E2E raw material (renamed)');
+  });
+
+  it('exposes item image fields and maps upload refusals', async () => {
+    // Storage is not configured in this boot: a valid image is refused with
+    // service_unavailable (503), while bad bytes are invalid_body (422).
+    const validPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+      'base64',
+    ).toString('base64');
+    const unavailable = await http()
+      .post('/v1/items/images')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ contentType: 'image/png', dataBase64: validPng });
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.body.code).toBe('service_unavailable');
+
+    const invalid = await http()
+      .post('/v1/items/images')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        contentType: 'image/png',
+        dataBase64: Buffer.from('not an image').toString('base64'),
+      });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body.code).toBe('invalid_body');
+
+    // The item create/update/list path carries imageKey and imageUrl.
+    const attached = await http()
+      .patch(`/v1/items/${state.itemId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ imageKey: 'items/e2e.png' })
+      .expect(200);
+    expect(attached.body.item).toMatchObject({
+      imageKey: 'items/e2e.png',
+      imageUrl: null,
+    });
+    const listed = await http()
+      .get('/v1/items?search=E2E-RAW')
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(listed.body.items[0]).toMatchObject({
+      imageKey: 'items/e2e.png',
+      imageUrl: null,
+    });
+
+    const cleared = await http()
+      .patch(`/v1/items/${state.itemId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ imageKey: null })
+      .expect(200);
+    expect(cleared.body.item).toMatchObject({ imageKey: null, imageUrl: null });
   });
 
   it('refuses a write without the permission and a duplicate SKU with 409', async () => {

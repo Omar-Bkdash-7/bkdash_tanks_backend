@@ -47,6 +47,7 @@ resources:
   - redis
   - rabbitmq
   - mailpit
+  - minio
   - gateway-api
   - migrations
   # The retention sweeps (M6.4): one Job per service database, plus the daily

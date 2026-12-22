@@ -455,6 +455,7 @@ docker compose ps
 docker compose logs postgres
 docker compose logs rabbitmq
 docker compose logs redis
+docker compose logs minio
 
 # Reset everything
 npm run infra:reset

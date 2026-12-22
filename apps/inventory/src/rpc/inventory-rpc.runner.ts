@@ -12,6 +12,8 @@ import {
   INVENTORY_CATEGORIES_UPDATE_RPC,
   INVENTORY_ITEMS_ARCHIVE_RPC,
   INVENTORY_ITEMS_CREATE_RPC,
+  INVENTORY_ITEMS_IMAGES_RPC,
+  INVENTORY_ITEMS_IMAGES_UPLOAD_RPC,
   INVENTORY_ITEMS_LIST_RPC,
   INVENTORY_ITEMS_RESOLVE_RPC,
   INVENTORY_ITEMS_UPDATE_RPC,
@@ -42,6 +44,7 @@ import type { ChannelModel } from 'amqplib';
 import type { Logger as PinoLogger } from 'pino';
 import { CategoriesService } from '../catalog/categories.service.js';
 import { ItemsService } from '../catalog/items.service.js';
+import { createItemImageStorage } from '../catalog/item-image.storage.js';
 import { UnitsService } from '../catalog/units.service.js';
 import { AdjustmentsService } from '../stock/adjustments.service.js';
 import { StockReadsService } from '../stock/stock-reads.service.js';
@@ -58,10 +61,10 @@ import { StockRpcHandlers } from './stock-rpc.handlers.js';
 export const INVENTORY_RPC_RABBIT_URL = Symbol('bkdash.inventory.rpc.rabbitUrl');
 
 /**
- * Runs the inventory service's eighteen queues for the lifetime of the app
- * (docs/tasks/m2.md M2.2, M2.4 and M2.5): the nine catalogue queues — items
- * create/update/archive/list/resolve, categories create/update/list and the
- * units list (M7.5) — the
+ * Runs the inventory service's twenty queues for the lifetime of the app
+ * (docs/tasks/m2.md M2.2, M2.4 and M2.5): the eleven catalogue queues — items
+ * create/update/archive/list/resolve, item images upload/images, categories
+ * create/update/list and the units list (M7.5) — the
  * six stock-adjustment queues — create/update/confirm/cancel/get/list — the
  * three read queues — balances list, ledger list, availability check — and the
  * CONFIRM channel feeding the transactional outbox that publishes
@@ -113,8 +116,9 @@ export class InventoryRpcRunner {
     const eventConsumers: EventConsumer[] = [];
 
     const outbox = new OutboxService();
+    const imageStorage = createItemImageStorage();
     const items = new ItemsRpcHandlers(
-      new ItemsService({ prisma: this.prisma, outbox }),
+      new ItemsService({ prisma: this.prisma, outbox, storage: imageStorage }),
     );
     const categories = new CategoriesRpcHandlers(
       new CategoriesService({ prisma: this.prisma }),
@@ -124,7 +128,7 @@ export class InventoryRpcRunner {
       new AdjustmentsService({ prisma: this.prisma }),
     );
     const reads = new StockRpcHandlers(
-      new StockReadsService({ prisma: this.prisma }),
+      new StockReadsService({ prisma: this.prisma, storage: imageStorage }),
     );
 
     // Every item write carries the request's correlation id into its event;
@@ -138,6 +142,8 @@ export class InventoryRpcRunner {
       [INVENTORY_ITEMS_ARCHIVE_RPC, (raw, ctx) => items.handleArchive(raw, ctx)],
       [INVENTORY_ITEMS_LIST_RPC, (raw) => items.handleList(raw)],
       [INVENTORY_ITEMS_RESOLVE_RPC, (raw) => items.handleResolve(raw)],
+      [INVENTORY_ITEMS_IMAGES_UPLOAD_RPC, (raw) => items.handleImageUpload(raw)],
+      [INVENTORY_ITEMS_IMAGES_RPC, (raw) => items.handleImages(raw)],
       [INVENTORY_CATEGORIES_CREATE_RPC, (raw) => categories.handleCreate(raw)],
       [INVENTORY_CATEGORIES_UPDATE_RPC, (raw) => categories.handleUpdate(raw)],
       [INVENTORY_CATEGORIES_LIST_RPC, (raw) => categories.handleList(raw)],

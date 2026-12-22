@@ -19,7 +19,9 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create(
     AppModule.forRoot({ config, logger, auth, runtime }),
-    { logger: new PinoLoggerService(logger) },
+    // configureGatewayApp registers the JSON parser with the image-upload
+    // limit; Nest's default parser would otherwise stop at 100 kB.
+    { logger: new PinoLoggerService(logger), bodyParser: false },
   );
   app.useGlobalFilters(new AllExceptionsFilter(logger));
   // Clean shutdown cancels the revocation consumer and closes the broker

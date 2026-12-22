@@ -126,6 +126,12 @@ elif ! grep -q 'BOOTSTRAP_ADMIN_EMAIL' "$OVERLAY_DIR/secrets.yaml"; then
   echo "== $OVERLAY_DIR/secrets.yaml predates the milestone layer (no BOOTSTRAP_ADMIN_*)"
   echo "   regenerating it from the example"
   cp "$OVERLAY_DIR/secrets.example.yaml" "$OVERLAY_DIR/secrets.yaml"
+elif ! grep -q 'MINIO_ROOT_USER' "$OVERLAY_DIR/secrets.yaml"; then
+  # Item images read the object-store credentials from bkdash-infra; an older
+  # copy would fail the MinIO pod and the inventory Deployment on boot.
+  echo "== $OVERLAY_DIR/secrets.yaml predates item images (no MINIO_ROOT_*)"
+  echo "   regenerating it from the example"
+  cp "$OVERLAY_DIR/secrets.example.yaml" "$OVERLAY_DIR/secrets.yaml"
 elif grep -q 'name: sales-db' "$OVERLAY_DIR/secrets.yaml"; then
   # M4.12 composes the sales DATABASE_URL from bkdash-db's SALES_DB_* triple,
   # so the example no longer carries a `sales-db` Secret. A copy that still
@@ -140,6 +146,20 @@ elif grep -q 'name: sales-db' "$OVERLAY_DIR/secrets.yaml"; then
   echo "   regenerating it from the example"
   cp "$OVERLAY_DIR/secrets.example.yaml" "$OVERLAY_DIR/secrets.yaml"
 fi
+
+# Keep the secrets owner-only on every run, including copies created before
+# this rule. The generated development secrets file carries credentials; the
+# root .env and the Firebase service-account keys are placed by hand, so
+# tighten them here too when they exist.
+chmod 600 "$OVERLAY_DIR/secrets.yaml"
+if [ -f "$ROOT_DIR/.env" ]; then
+  chmod 600 "$ROOT_DIR/.env"
+fi
+for key_file in "$ROOT_DIR"/secrets/*.json; do
+  if [ -f "$key_file" ]; then
+    chmod 600 "$key_file"
+  fi
+done
 
 # --- 2. the cluster --------------------------------------------------------
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
@@ -276,7 +296,7 @@ fi
 
 # --- 8. the workloads ------------------------------------------------------
 echo "== waiting for the workloads (timeout $ROLLOUT_TIMEOUT)"
-for workload in statefulset/postgres statefulset/redis statefulset/rabbitmq; do
+for workload in statefulset/postgres statefulset/redis statefulset/rabbitmq statefulset/minio; do
   kubectl -n "$NAMESPACE" rollout status "$workload" --timeout "$ROLLOUT_TIMEOUT"
 done
 kubectl -n "$NAMESPACE" rollout status deployment/mailpit --timeout "$ROLLOUT_TIMEOUT"

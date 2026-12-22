@@ -39,7 +39,7 @@
 | groupCode | str(40)? | Product family used to group capacities and colors in the UI. |
 | minStockLevel | dec(18,3)? | Low-stock threshold. |
 | allowNegative | bool | Default true for materials and fuel, false for finished goods and accessories. |
-| imageKey | str(200)? | Key in a future object store. |
+| imageKey | str(200)? | Key in the private object store (MinIO); reads use short-lived signed links. |
 | isActive | bool = true | |
 | version | int = 1 | |
 | `<audit>` | | |
