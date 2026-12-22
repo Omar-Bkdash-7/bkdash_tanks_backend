@@ -41,6 +41,8 @@ resources:
   - autoscaling.yaml
 
 patches:
+  # Signed item-image URLs use the local Gateway origin (media route).
+  - path: minio-public-endpoint.yaml
   # The seeded ADMIN's OTP budget, sized for a full run of the acceptance walks
   # (M7.2). Production keeps the default; see the file's header.
   - path: auth-rate-limit.yaml

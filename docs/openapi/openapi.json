@@ -6179,7 +6179,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "The page",
+            "description": "The page; every item carries imageKey/imageUrl (null when none)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6314,7 +6314,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ItemCreateResponse"
+                  "$ref": "#/components/schemas/ItemsController_create_response"
                 }
               }
             }
@@ -6402,7 +6402,7 @@
     },
     "/v1/items/{itemId}": {
       "patch": {
-        "description": "Absent = unchanged, null = cleared. sku and unitCode are immutable once the item has a movement (409).",
+        "description": "Absent = unchanged, null = cleared. sku and unitCode are immutable once the item has a movement (409). Replacing or clearing imageKey deletes the previous stored image on a best-effort basis.",
         "operationId": "ItemsController_update",
         "parameters": [
           {
@@ -6428,11 +6428,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "The updated item",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ItemCreateResponse"
+                  "$ref": "#/components/schemas/ItemsController_create_response"
                 }
               }
             }
@@ -6570,11 +6570,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The answer",
+            "description": "The archived item",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ItemCreateResponse"
+                  "$ref": "#/components/schemas/ItemsController_create_response"
                 }
               }
             }
@@ -6676,6 +6676,126 @@
           }
         ],
         "summary": "Archive an item",
+        "tags": [
+          "items"
+        ],
+        "x-permission": [
+          "inventory:adjust"
+        ]
+      }
+    },
+    "/v1/items/images": {
+      "post": {
+        "description": "JPEG, PNG or WebP up to 5 MiB, as base64 JSON. Returns an `imageKey` and a short-lived signed `imageUrl`; attach the key to an item with `POST /items` or `PATCH /items/{itemId}`. The bucket stays private and the signed URL expires after one hour.",
+        "operationId": "ItemsController_uploadImage",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Send one on every write. The same key with the same body replays the first answer instead of performing the write twice; the same key with a different body is 409 key_conflict; an identical request still running is 409 request_in_progress. 8–100 characters, unique per user intent. Auth/session routes and the read-only stock-availability POST are exempt.",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 100,
+              "example": "order-confirm-018f0000-c1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemsController_uploadImage_request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored image key and its signed link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemImage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body, query, path or header failed schema validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or revoked access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks a required permission or claim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with the stored state, version or idempotency key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_body (not a JPEG, PNG or WebP image)"
+          },
+          "429": {
+            "description": "Rate limited; retry after the window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An internal error occurred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable (object storage is unavailable)"
+          }
+        },
+        "security": [
+          {
+            "authAccessToken": []
+          }
+        ],
+        "summary": "Upload an item image",
         "tags": [
           "items"
         ],
@@ -6922,7 +7042,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The catalog: { customerId, priceListId, priceListCode, items, total, limit, offset }, each item carrying `availability` (onHand, reserved, available) or `null` when inventory does not know that item.",
+            "description": "The catalog: { customerId, priceListId, priceListCode, items, total, limit, offset }, each item carrying `availability` (onHand, reserved, available) or `null` when inventory does not know that item, plus `imageKey` and the signed `imageUrl` (both `null` without an image).",
             "content": {
               "application/json": {
                 "schema": {
@@ -19008,6 +19128,25 @@
         ],
         "additionalProperties": false
       },
+      "ItemImage": {
+        "type": "object",
+        "properties": {
+          "imageKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "imageUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "imageKey",
+          "imageUrl"
+        ],
+        "additionalProperties": false
+      },
       "AccountsController_create_request": {
         "type": "object",
         "properties": {
@@ -20313,6 +20452,8 @@
               "name": "Tank 1000 L",
               "type": "FINISHED_GOOD",
               "unitCode": "PCS",
+              "imageKey": null,
+              "imageUrl": null,
               "isActive": true,
               "version": 1
             }
@@ -20457,6 +20598,217 @@
           "type",
           "name",
           "unitCode"
+        ],
+        "additionalProperties": false
+      },
+      "ItemsController_create_response": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "object",
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "sku": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "barcode": {
+                "nullable": true,
+                "type": "string",
+                "maxLength": 64
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "nameEn": {
+                "nullable": true,
+                "type": "string",
+                "maxLength": 160
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "RAW_MATERIAL",
+                  "CONSUMABLE",
+                  "FINISHED_GOOD",
+                  "TRADED_GOOD"
+                ]
+              },
+              "unitCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10
+              },
+              "unitName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "allowNegative": {
+                "type": "boolean"
+              },
+              "minStockLevel": {
+                "nullable": true,
+                "type": "string"
+              },
+              "groupCode": {
+                "nullable": true,
+                "type": "string",
+                "maxLength": 40
+              },
+              "categoryId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "imageKey": {
+                "nullable": true,
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "imageUrl": {
+                "nullable": true,
+                "type": "string",
+                "format": "uri"
+              },
+              "isActive": {
+                "type": "boolean"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "tankSpec": {
+                "nullable": true,
+                "type": "object",
+                "properties": {
+                  "capacityLiters": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "shape": {
+                    "type": "string",
+                    "enum": [
+                      "VERTICAL_CYLINDER",
+                      "HORIZONTAL_CYLINDER",
+                      "RECTANGULAR",
+                      "CONICAL",
+                      "OTHER"
+                    ]
+                  },
+                  "color": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 30
+                  },
+                  "layers": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "heightMm": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "diameterMm": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "lengthMm": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "widthMm": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "weightKg": {
+                    "type": "string",
+                    "pattern": "^\\d{1,8}(\\.\\d{1,2})?$"
+                  },
+                  "warrantyMonths": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "capacityLiters",
+                  "shape",
+                  "color",
+                  "itemId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "itemId",
+              "sku",
+              "barcode",
+              "name",
+              "nameEn",
+              "type",
+              "unitCode",
+              "unitName",
+              "allowNegative",
+              "minStockLevel",
+              "groupCode",
+              "categoryId",
+              "imageKey",
+              "imageUrl",
+              "isActive",
+              "version",
+              "tankSpec"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "ItemsController_uploadImage_request": {
+        "type": "object",
+        "properties": {
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "dataBase64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 6990508,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+          }
+        },
+        "required": [
+          "contentType",
+          "dataBase64"
         ],
         "additionalProperties": false
       },
@@ -20727,6 +21079,17 @@
                     "available"
                   ],
                   "additionalProperties": false
+                },
+                "imageKey": {
+                  "nullable": true,
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "imageUrl": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uri"
                 }
               },
               "required": [
@@ -20736,7 +21099,9 @@
                 "currency",
                 "unitPrice",
                 "tiers",
-                "availability"
+                "availability",
+                "imageKey",
+                "imageUrl"
               ],
               "additionalProperties": false
             }
@@ -21703,6 +22068,17 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 40
+                },
+                "imageKey": {
+                  "nullable": true,
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "imageUrl": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uri"
                 },
                 "onHand": {
                   "type": "string"
@@ -25621,180 +25997,6 @@
         },
         "required": [
           "invoice"
-        ],
-        "additionalProperties": false
-      },
-      "ItemCreateResponse": {
-        "type": "object",
-        "properties": {
-          "item": {
-            "type": "object",
-            "properties": {
-              "itemId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "sku": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 40
-              },
-              "barcode": {
-                "nullable": true,
-                "type": "string",
-                "maxLength": 64
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 160
-              },
-              "nameEn": {
-                "nullable": true,
-                "type": "string",
-                "maxLength": 160
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "RAW_MATERIAL",
-                  "CONSUMABLE",
-                  "FINISHED_GOOD",
-                  "TRADED_GOOD"
-                ]
-              },
-              "unitCode": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 10
-              },
-              "unitName": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 40
-              },
-              "allowNegative": {
-                "type": "boolean"
-              },
-              "minStockLevel": {
-                "nullable": true,
-                "type": "string"
-              },
-              "groupCode": {
-                "nullable": true,
-                "type": "string",
-                "maxLength": 40
-              },
-              "categoryId": {
-                "nullable": true,
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "isActive": {
-                "type": "boolean"
-              },
-              "version": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              },
-              "tankSpec": {
-                "nullable": true,
-                "type": "object",
-                "properties": {
-                  "capacityLiters": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 1000000
-                  },
-                  "shape": {
-                    "type": "string",
-                    "enum": [
-                      "VERTICAL_CYLINDER",
-                      "HORIZONTAL_CYLINDER",
-                      "RECTANGULAR",
-                      "CONICAL",
-                      "OTHER"
-                    ]
-                  },
-                  "color": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 30
-                  },
-                  "layers": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 3
-                  },
-                  "heightMm": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100000
-                  },
-                  "diameterMm": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100000
-                  },
-                  "lengthMm": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100000
-                  },
-                  "widthMm": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100000
-                  },
-                  "weightKg": {
-                    "type": "string",
-                    "pattern": "^\\d{1,8}(\\.\\d{1,2})?$"
-                  },
-                  "warrantyMonths": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 600
-                  },
-                  "itemId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                  }
-                },
-                "required": [
-                  "capacityLiters",
-                  "shape",
-                  "color",
-                  "itemId"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "itemId",
-              "sku",
-              "barcode",
-              "name",
-              "nameEn",
-              "type",
-              "unitCode",
-              "unitName",
-              "allowNegative",
-              "minStockLevel",
-              "groupCode",
-              "categoryId",
-              "isActive",
-              "version",
-              "tankSpec"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "item"
         ],
         "additionalProperties": false
       },

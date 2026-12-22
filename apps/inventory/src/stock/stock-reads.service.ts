@@ -15,6 +15,10 @@ import {
   type StockLedgerRow,
 } from '@bkdash/contracts';
 import { decimalOf } from '@bkdash/money';
+import {
+  DisabledItemImageStorage,
+  type ItemImageStorage,
+} from '../catalog/item-image.storage.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 /**
@@ -48,6 +52,7 @@ interface BalanceSqlRow {
   type: ContractItemType;
   unit_code: string;
   unit_name: string;
+  image_key: string | null;
   on_hand: string;
   reserved: string;
   available: string;
@@ -116,9 +121,20 @@ const LEDGER_WHERE = `
 
 export class StockReadsService {
   private readonly prisma: PrismaService;
+  private readonly storage: ItemImageStorage;
 
-  constructor(options: { prisma: PrismaService }) {
+  constructor(options: { prisma: PrismaService; storage?: ItemImageStorage }) {
     this.prisma = options.prisma;
+    this.storage = options.storage ?? new DisabledItemImageStorage();
+  }
+
+  private async imageUrlOf(imageKey: string | null): Promise<string | null> {
+    if (imageKey === null) return null;
+    try {
+      return await this.storage.signedUrl(imageKey);
+    } catch {
+      return null;
+    }
   }
 
   async listBalances(
@@ -145,6 +161,7 @@ export class StockReadsService {
               i.type::text        AS type,
               i.unit_code,
               u.name              AS unit_name,
+              i.image_key,
               COALESCE(b.on_hand, 0)::text      AS on_hand,
               COALESCE(b.reserved, 0)::text     AS reserved,
               (COALESCE(b.on_hand, 0) - COALESCE(b.reserved, 0))::text AS available,
@@ -163,10 +180,10 @@ export class StockReadsService {
       message.offset,
     );
 
-    return {
-      ok: true,
-      balances: rows.map(
-        (row): StockBalanceRow => ({
+    const balances = await Promise.all(
+      rows.map(async (row): Promise<StockBalanceRow> => {
+        const imageUrl = await this.imageUrlOf(row.image_key);
+        return {
           itemId: row.item_id,
           sku: row.sku,
           name: row.name,
@@ -174,6 +191,8 @@ export class StockReadsService {
           type: row.type,
           unitCode: row.unit_code,
           unitName: row.unit_name,
+          imageKey: row.image_key,
+          imageUrl,
           onHand: decimalOf(row.on_hand).toString(),
           reserved: decimalOf(row.reserved).toString(),
           available: decimalOf(row.available).toString(),
@@ -192,8 +211,13 @@ export class StockReadsService {
                 valueBase: decimalOf(row.value_base).toString(),
               }
             : {}),
-        }),
-      ),
+        };
+      }),
+    );
+
+    return {
+      ok: true,
+      balances,
       total: Number(totals[0]?.total ?? 0),
       limit: message.limit,
       offset: message.offset,

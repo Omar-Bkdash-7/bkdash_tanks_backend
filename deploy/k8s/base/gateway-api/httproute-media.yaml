@@ -1,0 +1,33 @@
+# The item-image media route.
+#
+# MinIO signs a presigned GET URL for the bucket path
+# (/bkdash-item-images/items/<id>.<ext>). The client sends that URL to the
+# Gateway; this route forwards the bucket prefix straight to the MinIO
+# Service without rewriting the path, so the SigV4 signature stays valid.
+# The bucket itself remains private: only a valid, short-lived signed URL
+# gets a 200.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: bkdash-media
+  labels:
+    app.kubernetes.io/part-of: bkdash
+spec:
+  parentRefs:
+    - name: bkdash
+      sectionName: http
+    - name: bkdash
+      sectionName: https
+  rules:
+    - matches:
+        - method: GET
+          path:
+            type: PathPrefix
+            value: /bkdash-item-images
+        - method: HEAD
+          path:
+            type: PathPrefix
+            value: /bkdash-item-images
+      backendRefs:
+        - name: minio
+          port: 80

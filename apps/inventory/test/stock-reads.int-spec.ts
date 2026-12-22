@@ -9,6 +9,7 @@ import { startPostgres, type StartedPostgres } from '@bkdash/testing';
 import type { Prisma } from '../src/generated/prisma/client.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import type { ItemImageStorage } from '../src/catalog/item-image.storage.js';
 import { StockEngine, type StockMovementRequest } from '../src/stock/stock-engine.js';
 import { StockReadsService } from '../src/stock/stock-reads.service.js';
 
@@ -159,6 +160,30 @@ describe('stock reads and alerts (integration)', () => {
       expect(row!.lowStock).toBe(false);
       expect(row!.minStockLevel).toBeNull();
       expect(row!.lastMovementAt).not.toBeNull();
+    });
+
+    it('carries the image key and signs the image URL when storage is configured', async () => {
+      const item = await createItem();
+      await apply([inbound(item.id, '10', '5', 1)]);
+      await prisma.item.update({
+        where: { id: item.id },
+        data: { imageKey: 'items/balance.png' },
+      });
+
+      const unsigned = await reads.listBalances({ permissions: [], lowStockOnly: false, limit: 50, offset: 0 });
+      const unsignedRow = unsigned.balances.find((balance) => balance.itemId === item.id)!;
+      expect(unsignedRow.imageKey).toBe('items/balance.png');
+      expect(unsignedRow.imageUrl).toBeNull();
+
+      const storage: ItemImageStorage = {
+        put: async () => undefined,
+        remove: async () => undefined,
+        signedUrl: async (key) => `https://media.test/${key}`,
+      };
+      const signedReads = new StockReadsService({ prisma, storage });
+      const signed = await signedReads.listBalances({ permissions: [], lowStockOnly: false, limit: 50, offset: 0 });
+      const signedRow = signed.balances.find((balance) => balance.itemId === item.id)!;
+      expect(signedRow.imageUrl).toBe('https://media.test/items/balance.png');
     });
 
     it('hides every cost field without costs:read and shows it with it', async () => {

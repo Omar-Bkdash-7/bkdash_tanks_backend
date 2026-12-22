@@ -1,0 +1,15 @@
+# The dev cluster's public origin for signed item-image links. The Gateway's
+# media route forwards /bkdash-item-images to minio; signing with this origin
+# makes the links readable from the laptop.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+spec:
+  template:
+    spec:
+      containers:
+        - name: inventory
+          env:
+            - name: MINIO_PUBLIC_ENDPOINT
+              value: "http://localhost:8080"

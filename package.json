@@ -65,6 +65,7 @@
     "ioredis": "^5.11.1",
     "jose": "^6.2.19",
     "libphonenumber-js": "^1.13.18",
+    "minio": "^8.0.7",
     "nodemailer": "^10.6.3",
     "pg": "^8.23.1",
     "pino": "^10.4.0",

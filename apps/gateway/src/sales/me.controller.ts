@@ -26,6 +26,7 @@ import {
 import { z } from 'zod';
 import {
   INVENTORY_AVAILABILITY_CHECK_RPC,
+  INVENTORY_ITEMS_IMAGES_RPC,
   SALES_CATALOG_ITEMS_RPC,
   SALES_CUSTOMERS_DELETION_CHECK_RPC,
   SALES_CUSTOMERS_ME_RPC,
@@ -37,6 +38,8 @@ import {
   availabilityCheckMessageSchema,
   availabilityCheckResponseSchema,
   catalogItemSchema,
+  itemImagesMessageSchema,
+  itemImagesResponseSchema,
   catalogItemsMessageSchema,
   catalogItemsResponseSchema,
   customerDeletionCheckMessageSchema,
@@ -62,6 +65,7 @@ import {
   type CatalogItem,
   type CatalogItemsResponse,
   type CatalogItemsMessage,
+  type ItemImagesResponse,
   type CustomerMeMessage,
   type CustomerMeResponse,
   type CustomerDeletionCheckMessage,
@@ -255,13 +259,25 @@ const availabilitySchema = z
   .object({ onHand: z.string(), reserved: z.string(), available: z.string() })
   .strict();
 
+const catalogItemImageSchema = z
+  .object({
+    imageKey: z.string().min(1).max(200).nullable(),
+    imageUrl: z.url().nullable(),
+  })
+  .strict();
+
 const catalogResponseSchema = z
   .object({
     customerId: z.uuid(),
     priceListId: z.uuid().nullable(),
     priceListCode: z.string().nullable(),
     items: z.array(
-      catalogItemSchema.extend({ availability: availabilitySchema.nullable() }).strict(),
+      catalogItemSchema
+        .extend({
+          availability: availabilitySchema.nullable(),
+          ...catalogItemImageSchema.shape,
+        })
+        .strict(),
     ),
     total: z.int().min(0),
     limit: z.int().min(1).max(200),
@@ -456,6 +472,28 @@ export class MeController {
     return { known, unknown };
   }
 
+  /** The item images from inventory, keyed by itemId. A missing entry means
+   * inventory does not know the item (the same rows availability calls
+   * unknown), and both image fields are then null. */
+  private async imagesOf(items: CatalogItem[]): Promise<
+    Map<string, { imageKey: string | null; imageUrl: string | null }>
+  > {
+    const ids = [...new Set(items.map((item) => item.itemId))];
+    if (ids.length === 0) return new Map();
+    const response = await this.rpc.call<ItemImagesResponse>({
+      queue: INVENTORY_ITEMS_IMAGES_RPC,
+      request: itemImagesMessageSchema,
+      payload: { itemIds: ids },
+      response: itemImagesResponseSchema,
+    });
+    return new Map(
+      response.images.map((entry) => [
+        entry.itemId,
+        { imageKey: entry.imageKey, imageUrl: entry.imageUrl },
+      ]),
+    );
+  }
+
   /**
    * P0.8: erase the caller's account. The sales service answers first — the
    * ledger and the order table decide whether the account can go — then auth
@@ -561,12 +599,13 @@ export class MeController {
     required: false,
     schema: { type: 'integer', minimum: 0, default: 0 },
   })
-  @ApiResponse({
+      @ApiResponse({
     status: 200,
     description:
       'The catalog: { customerId, priceListId, priceListCode, items, total, ' +
       'limit, offset }, each item carrying `availability` (onHand, reserved, ' +
-      'available) or `null` when inventory does not know that item.',
+      'available) or `null` when inventory does not know that item, plus ' +
+      '`imageKey` and the signed `imageUrl` (both `null` without an image).',
     schema: zodBodySchema(catalogResponseSchema),
   })
   @ApiResponse({
@@ -593,6 +632,8 @@ export class MeController {
           reserved: string;
           available: string;
         } | null;
+        imageKey: string | null;
+        imageUrl: string | null;
       }
     >;
     total: number;
@@ -613,17 +654,25 @@ export class MeController {
     if (!catalog.ok) {
       throwRefusal(catalog.reason);
     }
-    const availability = await this.availabilityOf(catalog.items);
+    const [availability, images] = await Promise.all([
+      this.availabilityOf(catalog.items),
+      this.imagesOf(catalog.items),
+    ]);
     return {
       customerId: catalog.customerId,
       priceListId: catalog.priceListId,
       priceListCode: catalog.priceListCode,
-      items: catalog.items.map((item) => ({
-        ...item,
-        // null means "inventory does not know this item"; an outage is a 502,
-        // so a null is never read as "we could not ask".
-        availability: availability.known.get(item.itemId) ?? null,
-      })),
+      items: catalog.items.map((item) => {
+        const image = images.get(item.itemId);
+        return {
+          ...item,
+          // null means "inventory does not know this item"; an outage is a 502,
+          // so a null is never read as "we could not ask".
+          availability: availability.known.get(item.itemId) ?? null,
+          imageKey: image?.imageKey ?? null,
+          imageUrl: image?.imageUrl ?? null,
+        };
+      }),
       total: catalog.total,
       limit: catalog.limit,
       offset: catalog.offset,

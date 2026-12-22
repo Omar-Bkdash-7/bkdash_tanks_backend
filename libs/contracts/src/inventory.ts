@@ -27,6 +27,8 @@ export const INVENTORY_ITEMS_UPDATE_RPC = 'inventory.items.update';
 export const INVENTORY_ITEMS_ARCHIVE_RPC = 'inventory.items.archive';
 export const INVENTORY_ITEMS_LIST_RPC = 'inventory.items.list';
 export const INVENTORY_ITEMS_RESOLVE_RPC = 'inventory.items.resolve';
+export const INVENTORY_ITEMS_IMAGES_UPLOAD_RPC = 'inventory.items.images.upload';
+export const INVENTORY_ITEMS_IMAGES_RPC = 'inventory.items.images';
 export const INVENTORY_CATEGORIES_CREATE_RPC = 'inventory.categories.create';
 export const INVENTORY_CATEGORIES_UPDATE_RPC = 'inventory.categories.update';
 export const INVENTORY_CATEGORIES_LIST_RPC = 'inventory.categories.list';
@@ -105,6 +107,10 @@ export const itemSnapshotSchema = z
     minStockLevel: z.string().nullable(),
     groupCode: z.string().max(40).nullable(),
     categoryId: z.uuid().nullable(),
+    /** Key of the stored image (in the object store), when the item has one. */
+    imageKey: z.string().min(1).max(200).nullable(),
+    /** A short-lived signed URL to read the image, or null without a storage. */
+    imageUrl: z.url().nullable(),
     isActive: z.boolean(),
     version: z.number().int().min(1),
     tankSpec: tankSpecFieldsSchema
@@ -304,6 +310,103 @@ export const itemResolveResponseSchema = z.union([
 ]);
 
 export type ItemResolveResponse = z.infer<typeof itemResolveResponseSchema>;
+
+/* ─── item images ─────────────────────────────────────────────────────────
+ *
+ * `imageKey` on an item is the key in the object store (MinIO, S3 API); the
+ * bytes are uploaded separately and then attached to the item through
+ * `items.create` / `items.update` (or detached with `imageKey: null`).
+ *
+ * The upload travels as JSON base64 (the gateway's whole contract is JSON).
+ * Item snapshots carry `imageUrl`: a short-lived presigned GET link, never a
+ * public bucket, so the object store stays private.
+ */
+export const ITEM_IMAGE_CONTENT_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+export const itemImageContentTypeSchema = z.enum(ITEM_IMAGE_CONTENT_TYPES);
+export type ItemImageContentType = z.infer<typeof itemImageContentTypeSchema>;
+
+/** The largest image the service accepts (decoded bytes). */
+export const ITEM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** The base64 length of a full-size image (the JSON transport limit). */
+export const ITEM_IMAGE_MAX_BASE64_LENGTH =
+  Math.ceil(ITEM_IMAGE_MAX_BYTES / 3) * 4;
+
+/** A stored image: its key and the signed URL that currently reads it. */
+export const itemImageSchema = z
+  .object({
+    imageKey: z.string().min(1).max(200),
+    imageUrl: z.url(),
+  })
+  .strict();
+
+export type ItemImage = z.infer<typeof itemImageSchema>;
+
+export const itemImageUploadMessageSchema = z
+  .object({
+    actor: actorField,
+    contentType: itemImageContentTypeSchema,
+    dataBase64: z
+      .string()
+      .min(1)
+      .max(ITEM_IMAGE_MAX_BASE64_LENGTH)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'must be base64'),
+  })
+  .strict();
+
+export type ItemImageUploadMessage = z.infer<
+  typeof itemImageUploadMessageSchema
+>;
+
+export const itemImageUploadResponseSchema = z.union([
+  z.object({ ok: z.literal(true), image: itemImageSchema }).strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      reason: z.enum(['invalid_body', 'service_unavailable']),
+    })
+    .strict(),
+]);
+
+export type ItemImageUploadResponse = z.infer<
+  typeof itemImageUploadResponseSchema
+>;
+
+/** One item's image in the bulk answer used by the customer catalog join. */
+export const itemImageEntrySchema = z
+  .object({
+    itemId: z.uuid(),
+    imageKey: z.string().min(1).max(200).nullable(),
+    imageUrl: z.url().nullable(),
+  })
+  .strict();
+
+export type ItemImageEntry = z.infer<typeof itemImageEntrySchema>;
+
+export const itemImagesMessageSchema = z
+  .object({ itemIds: z.array(z.uuid()).min(1).max(500) })
+  .strict();
+
+export type ItemImagesMessage = z.infer<typeof itemImagesMessageSchema>;
+
+export const itemImagesResponseSchema = z
+  .object({ ok: z.literal(true), images: z.array(itemImageEntrySchema) })
+  .strict();
+
+export type ItemImagesResponse = z.infer<typeof itemImagesResponseSchema>;
+
+export function parseItemImageUploadMessage(
+  value: unknown,
+): ItemImageUploadMessage {
+  return itemImageUploadMessageSchema.parse(value);
+}
+
+export function parseItemImagesMessage(value: unknown): ItemImagesMessage {
+  return itemImagesMessageSchema.parse(value);
+}
 
 /* ─── categories ────────────────────────────────────────────────────────── */
 
@@ -916,6 +1019,9 @@ export const stockBalanceRowSchema = z
     type: itemTypeSchema,
     unitCode: z.string().min(1).max(10),
     unitName: z.string().min(1).max(40),
+    /** Present when the item has an image; absent on older payloads. */
+    imageKey: z.string().min(1).max(200).nullable().optional(),
+    imageUrl: z.url().nullable().optional(),
     onHand: z.string(),
     reserved: z.string(),
     /** onHand - reserved, computed per 05-inventory.md. */

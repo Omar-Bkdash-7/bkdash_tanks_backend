@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type {
   ComponentsObject,
@@ -338,6 +339,11 @@ export function configureGatewayApp(
   app: INestApplication,
   cors: GatewayCorsConfig,
 ): void {
+  // Item image uploads travel as base64 JSON (at most ~7 MB for a 5 MiB
+  // image); the default 100 kB JSON limit would reject every real photo.
+  const expressApp = app as NestExpressApplication;
+  expressApp.useBodyParser('json', { limit: '8mb' });
+  expressApp.useBodyParser('urlencoded', { limit: '8mb', extended: true });
   app.use(helmet());
 
   if (cors.enabled) {
