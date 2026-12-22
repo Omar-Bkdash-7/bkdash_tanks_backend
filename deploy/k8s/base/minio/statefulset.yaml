@@ -6,9 +6,12 @@
 # through short-lived signed URLs, and the gateway's media HTTPRoute forwards
 # the private bucket path to this Service without making the bucket public.
 #
-# The image tag is pinned — never `latest`. If a registry no longer carries
-# MinIO community builds, mirror this pinned image into the cluster registry
-# and point the overlay at the mirror.
+# The image tag is pinned — never `latest`. docker.io/minio/minio no longer
+# serves this community tag; coollabsio/minio publishes a build of the same
+# upstream MinIO source tag (RELEASE.2025-04-22T22-12-26Z, commit
+# da2e68be8d27b8fc647e4849048e9b39990407c6) with both `minio` and `mc`. If
+# that mirror ever disappears, mirror this pinned image into the cluster
+# registry and point the overlay at the copy.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -37,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: minio
-          image: docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
+          image: docker.io/coollabsio/minio:RELEASE.2025-04-22T22-12-26Z
           imagePullPolicy: IfNotPresent
           args: ["server", "/data", "--console-address", ":9001"]
           env:

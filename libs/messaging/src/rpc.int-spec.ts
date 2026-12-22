@@ -104,6 +104,42 @@ describe('RPC integration', () => {
     await server.stop(consumerTag);
   }, 10000);
 
+  it('concurrent RPC calls sharing one trace correlationId each get their own reply', async () => {
+    const seen: Array<string | undefined> = [];
+    const consumerTag = await server.serve<{ id: number }, { result: string }>(
+      'test.rpc.same-trace',
+      async (req, ctx) => {
+        seen.push(ctx.correlationId);
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.random() * 50),
+        );
+        return { result: `answer-${req.id}` };
+      },
+    );
+
+    const trace = 'trace-shared-int';
+    const results = await Promise.all(
+      [1, 2, 3, 4].map((id) =>
+        client.request<{ result: string }>(
+          '',
+          'test.rpc.same-trace',
+          { id },
+          { correlationId: trace },
+        ),
+      ),
+    );
+
+    expect(results).toEqual([
+      { result: 'answer-1' },
+      { result: 'answer-2' },
+      { result: 'answer-3' },
+      { result: 'answer-4' },
+    ]);
+    expect(seen).toEqual([trace, trace, trace, trace]);
+
+    await server.stop(consumerTag);
+  }, 10000);
+
   it('rejects when server handler throws error', async () => {
     const consumerTag = await server.serve<{ fail: boolean }, unknown>(
       'test.rpc.failing',

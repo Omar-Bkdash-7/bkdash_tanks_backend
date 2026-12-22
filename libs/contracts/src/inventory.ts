@@ -107,10 +107,16 @@ export const itemSnapshotSchema = z
     minStockLevel: z.string().nullable(),
     groupCode: z.string().max(40).nullable(),
     categoryId: z.uuid().nullable(),
-    /** Key of the stored image (in the object store), when the item has one. */
-    imageKey: z.string().min(1).max(200).nullable(),
-    /** A short-lived signed URL to read the image, or null without a storage. */
-    imageUrl: z.url().nullable(),
+    /**
+     * Key of the stored image (in the object store), when the item has one.
+     * Optional so snapshots published before item images existed still parse.
+     */
+    imageKey: z.string().min(1).max(200).nullable().optional(),
+    /**
+     * A short-lived signed URL to read the image, or null without a storage.
+     * Optional for the same backward-compatibility reason as `imageKey`.
+     */
+    imageUrl: z.url().nullable().optional(),
     isActive: z.boolean(),
     version: z.number().int().min(1),
     tankSpec: tankSpecFieldsSchema

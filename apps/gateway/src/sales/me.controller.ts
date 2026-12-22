@@ -259,10 +259,12 @@ const availabilitySchema = z
   .object({ onHand: z.string(), reserved: z.string(), available: z.string() })
   .strict();
 
+// Both fields are emitted as null or a value; optional in the published
+// schema so clients generated before item images keep validating old bodies.
 const catalogItemImageSchema = z
   .object({
-    imageKey: z.string().min(1).max(200).nullable(),
-    imageUrl: z.url().nullable(),
+    imageKey: z.string().min(1).max(200).nullable().optional(),
+    imageUrl: z.url().nullable().optional(),
   })
   .strict();
 

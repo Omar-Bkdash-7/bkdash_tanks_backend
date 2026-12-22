@@ -10,7 +10,7 @@ Docker Compose configuration for local development infrastructure.
 | **RabbitMQ 4.3** | `rabbitmq:4.3-management-alpine` | 5672 (AMQP), 15672 (UI) | Message broker with management UI |
 | **Redis 8** | `redis:8-alpine` | 6380 → 6379 | Cache, sessions, rate limiting |
 | **Mailpit** | `axllent/mailpit:latest` | 1025 (SMTP), 8025 (UI) | Email testing tool |
-| **MinIO** | `minio/minio:RELEASE.2025-04-22T22-12-26Z` | 9000 (S3 API), 9001 (Console) | Private object store for item images |
+| **MinIO** | `coollabsio/minio:RELEASE.2025-04-22T22-12-26Z` | 9000 (S3 API), 9001 (Console) | Private object store for item images |
 
 Host ports are deliberately offset from the standard defaults (PostgreSQL 5434, Redis 6380) so this stack can run alongside other Docker projects that already use ports `5432`, `5433` and `6379`. Override them via `POSTGRES_PORT` (see `Environment Variables` below).
 
@@ -245,7 +245,7 @@ Each service has a health check configured:
 | RabbitMQ | `rabbitmq-diagnostics ping` | 15s | 5 |
 | Redis | `redis-cli ping` | 10s | 5 |
 | Mailpit | `/mailpit readyz` | 10s | 3 |
-| MinIO | `curl -f http://localhost:9000/minio/health/live` | 10s | 5 |
+| MinIO | `mc ready local` | 10s | 5 |
 
 ## Troubleshooting
 

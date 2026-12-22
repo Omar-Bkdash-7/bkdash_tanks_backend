@@ -20774,8 +20774,6 @@
               "minStockLevel",
               "groupCode",
               "categoryId",
-              "imageKey",
-              "imageUrl",
               "isActive",
               "version",
               "tankSpec"
@@ -21099,9 +21097,7 @@
                 "currency",
                 "unitPrice",
                 "tiers",
-                "availability",
-                "imageKey",
-                "imageUrl"
+                "availability"
               ],
               "additionalProperties": false
             }

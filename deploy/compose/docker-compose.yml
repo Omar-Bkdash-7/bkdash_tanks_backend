@@ -173,7 +173,9 @@ services:
   # MinIO - private object store for item images
   # ============================================
   minio:
-    image: minio/minio:${MINIO_VERSION:-RELEASE.2025-04-22T22-12-26Z}
+    # coollabsio/minio mirrors the upstream MinIO source tag and bundles mc;
+    # it has no curl, so the healthcheck below uses `mc ready local`.
+    image: coollabsio/minio:${MINIO_VERSION:-RELEASE.2025-04-22T22-12-26Z}
     container_name: bkdash-minio
     hostname: bkdash-minio
     restart: unless-stopped
@@ -192,7 +194,7 @@ services:
       - minio-data:/data
 
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 10s
       timeout: 5s
       retries: 5
