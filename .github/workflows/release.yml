@@ -176,6 +176,7 @@ jobs:
           # example is the development set the manifest documents itself with.
           cp "$work/k8s/overlays/dev/secrets.example.yaml" \
              "$work/k8s/overlays/dev/secrets.yaml"
+          chmod 600 "$work/k8s/overlays/dev/secrets.yaml"
           sed -i "s/^    newTag: local$/    newTag: $tag/" \
             "$work/k8s/overlays/dev/kustomization.yaml"
           kubectl kustomize "$work/k8s/overlays/dev" > "manifests-dev-$tag.yaml"

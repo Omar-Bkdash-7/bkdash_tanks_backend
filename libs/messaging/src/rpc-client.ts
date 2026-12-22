@@ -1,4 +1,5 @@
-import type { Channel, ConsumeMessage } from 'amqplib';
+import type { Channel, ConsumeMessage, Options } from 'amqplib';
+import { CORRELATION_ID_HEADER } from '@bkdash/common';
 import { newEventId } from '@bkdash/contracts';
 
 /** Direct Reply-To pseudo-queue for efficient RPC replies. */
@@ -14,7 +15,12 @@ const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 2_000;
 export interface RpcRequestOptions {
   /** Override default timeout for this request. */
   timeoutMs?: number;
-  /** Provide explicit correlation id (defaults to generated UUID v7). */
+  /**
+   * Trace correlation id from the caller's context. It rides the request's
+   * `x-correlation-id` header so handlers keep the trace; the transport always
+   * mints its own unique reply correlation id, so concurrent calls sharing one
+   * trace cannot overwrite each other's pending reply.
+   */
   correlationId?: string;
 }
 
@@ -26,16 +32,24 @@ interface PendingRequest {
 
 /** A request that did not receive its reply before its deadline. */
 export class RpcTimeoutError extends Error {
+  /** The trace correlation id when the caller supplied one, else the transport request id. */
   readonly correlationId: string;
+  /** The unique AMQP correlation id used to match the reply. */
+  readonly requestId: string;
   readonly timeoutMs: number;
 
-  constructor(timeoutMs: number, correlationId: string) {
+  constructor(
+    timeoutMs: number,
+    correlationId: string,
+    requestId: string = correlationId,
+  ) {
     super(
       `RPC request timeout after ${timeoutMs}ms (correlationId: ${correlationId})`,
     );
     this.name = 'RpcTimeoutError';
     this.timeoutMs = timeoutMs;
     this.correlationId = correlationId;
+    this.requestId = requestId;
   }
 }
 
@@ -62,7 +76,10 @@ export class RpcBackpressureError extends RpcUnavailableError {
  * RPC client over RabbitMQ using Direct Reply-To (docs/design/16-libs.md):
  * one long-lived reply consumer, pending correlation ids, timeout handling.
  *
- * - Replies are matched by correlationId.
+ * - Every request gets its own unique AMQP `correlationId` (the Direct
+ *   Reply-To matching key); the caller's trace correlation id travels in the
+ *   `x-correlation-id` header instead of the matching key.
+ * - Replies are matched by that per-request correlationId.
  * - Error responses (reply has `error` field) reject the promise.
  * - Timeout rejects and cleans up the pending map.
  * - A publish that throws rejects and cleans up its pending entry and timer.
@@ -121,7 +138,14 @@ export class RpcClient {
     payload: unknown,
     options: RpcRequestOptions = {},
   ): Promise<T> {
-    const correlationId = options.correlationId ?? newEventId();
+    // The AMQP correlationId is the reply-matching key, so it must be unique
+    // per request even when several calls share one trace correlation id.
+    const requestId = newEventId();
+    const traceCorrelationId =
+      options.correlationId === undefined || options.correlationId === ''
+        ? undefined
+        : options.correlationId;
+    const correlationId = traceCorrelationId ?? requestId;
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const startedAt = Date.now();
 
@@ -136,24 +160,44 @@ export class RpcClient {
     while (this.drain !== undefined) {
       const waitMs = timeoutMs - (Date.now() - startedAt);
       if (waitMs <= 0) {
-        throw new RpcTimeoutError(timeoutMs, correlationId);
+        throw new RpcTimeoutError(timeoutMs, correlationId, requestId);
       }
-      await this.awaitDrain(this.drain, waitMs, timeoutMs, correlationId);
+      await this.awaitDrain(
+        this.drain,
+        waitMs,
+        timeoutMs,
+        correlationId,
+        requestId,
+      );
     }
 
     const remainingMs = Math.max(0, timeoutMs - (Date.now() - startedAt));
-    const reply = this.registerPending<T>(correlationId, remainingMs, timeoutMs);
+    const reply = this.registerPending<T>(
+      requestId,
+      correlationId,
+      remainingMs,
+      timeoutMs,
+    );
     // The caller receives `reply`; this handler only stops a rejection that
     // happens before the caller awaits it from being reported as unhandled.
     void reply.catch(() => undefined);
 
     try {
-      const accepted = this.channel.publish(exchange, routingKey, body, {
+      const publishOptions: Options.Publish = {
         replyTo: REPLY_QUEUE,
-        correlationId,
+        correlationId: requestId,
         contentType: 'application/json',
         persistent: false,
-      });
+        ...(traceCorrelationId === undefined
+          ? {}
+          : { headers: { [CORRELATION_ID_HEADER]: traceCorrelationId } }),
+      };
+      const accepted = this.channel.publish(
+        exchange,
+        routingKey,
+        body,
+        publishOptions,
+      );
       if (!accepted) {
         // The message is already buffered. Future publishes wait for drain;
         // this request's reply is not delayed behind that wait.
@@ -161,7 +205,7 @@ export class RpcClient {
       }
     } catch (error) {
       this.rejectPending(
-        correlationId,
+        requestId,
         new RpcUnavailableError('RPC publish failed', { cause: error }),
       );
     }
@@ -170,17 +214,18 @@ export class RpcClient {
   }
 
   private registerPending<T>(
+    requestId: string,
     correlationId: string,
     delayMs: number,
     timeoutMs: number,
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(correlationId);
-        reject(new RpcTimeoutError(timeoutMs, correlationId));
+        this.pending.delete(requestId);
+        reject(new RpcTimeoutError(timeoutMs, correlationId, requestId));
       }, delayMs);
 
-      this.pending.set(correlationId, {
+      this.pending.set(requestId, {
         resolve: resolve as (value: unknown) => void,
         reject,
         timer,
@@ -211,6 +256,7 @@ export class RpcClient {
     waitMs: number,
     timeoutMs: number,
     correlationId: string,
+    requestId: string,
   ): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -218,7 +264,8 @@ export class RpcClient {
         drain,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(
-            () => reject(new RpcTimeoutError(timeoutMs, correlationId)),
+            () =>
+              reject(new RpcTimeoutError(timeoutMs, correlationId, requestId)),
             waitMs,
           );
         }),

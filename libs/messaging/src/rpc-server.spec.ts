@@ -19,10 +19,15 @@ function createMockRequest(
   content: string,
   replyTo: string,
   correlationId: string,
+  headers?: Record<string, unknown>,
 ): ConsumeMessage {
   return {
     content: Buffer.from(content, 'utf8'),
-    properties: { replyTo, correlationId },
+    properties: {
+      replyTo,
+      correlationId,
+      ...(headers === undefined ? {} : { headers }),
+    },
     fields: {},
   } as ConsumeMessage;
 }
@@ -108,6 +113,84 @@ describe('RpcServer', () => {
         },
       );
       expect(channel.ack).toHaveBeenCalledWith(request);
+    });
+
+    it('hands the handler the trace header while echoing the AMQP correlationId', async () => {
+      handler.mockResolvedValue({ data: 'response' });
+
+      const request = createMockRequest(
+        JSON.stringify({ data: 'request' }),
+        'reply.queue',
+        'req-123',
+        { 'x-correlation-id': 'trace-123' },
+      );
+
+      consumeCallback(request);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(handler).toHaveBeenCalledWith(
+        { data: 'request' },
+        { correlationId: 'trace-123', messageId: undefined },
+      );
+      expect(channel.sendToQueue).toHaveBeenCalledWith(
+        'reply.queue',
+        Buffer.from(JSON.stringify({ result: { data: 'response' } }), 'utf8'),
+        {
+          correlationId: 'req-123',
+          contentType: 'application/json',
+        },
+      );
+      expect(channel.ack).toHaveBeenCalledWith(request);
+    });
+
+    it('keeps one trace header apart across concurrent requests by reply key', async () => {
+      handler.mockImplementation(async (req) => ({ echoed: req }));
+
+      const requests = [1, 2, 3].map((n) =>
+        createMockRequest(
+          JSON.stringify({ n }),
+          'reply.queue',
+          `req-${n}`,
+          { 'x-correlation-id': 'trace-shared' },
+        ),
+      );
+      for (const request of requests) {
+        consumeCallback(request);
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(handler).toHaveBeenCalledTimes(3);
+      for (const call of vi.mocked(handler).mock.calls) {
+        expect(call[1]).toEqual({
+          correlationId: 'trace-shared',
+          messageId: undefined,
+        });
+      }
+      const replyCalls = vi.mocked(channel.sendToQueue).mock.calls;
+      expect(replyCalls.map((call) => call[2]?.correlationId)).toEqual([
+        'req-1',
+        'req-2',
+        'req-3',
+      ]);
+    });
+
+    it('falls back to the AMQP correlationId when the trace header is unacceptable', async () => {
+      handler.mockResolvedValue({ data: 'response' });
+
+      const request = createMockRequest(
+        JSON.stringify({ data: 'request' }),
+        'reply.queue',
+        'req-fallback',
+        { 'x-correlation-id': 'bad trace\nvalue' },
+      );
+
+      consumeCallback(request);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(handler).toHaveBeenCalledWith(
+        { data: 'request' },
+        { correlationId: 'req-fallback', messageId: undefined },
+      );
     });
 
     it('sends error reply and acks when handler throws', async () => {

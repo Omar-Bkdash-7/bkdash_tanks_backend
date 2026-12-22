@@ -71,8 +71,12 @@ The development credentials are generated, never versioned. Either run
 
   cp deploy/k8s/overlays/dev/secrets.example.yaml \
      deploy/k8s/overlays/dev/secrets.yaml
+  chmod 600 deploy/k8s/overlays/dev/secrets.yaml
 EOF
   exit 1
+fi
+if [ "$environment" = "dev" ]; then
+  chmod 600 "$overlay/secrets.yaml"
 fi
 
 manifest_file="$(mktemp)"

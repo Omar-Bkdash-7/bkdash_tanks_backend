@@ -130,8 +130,10 @@ spec:
         - protocol: TCP
           port: 3000
 ---
-# The three stores every service talks to: PostgreSQL, Redis and the broker's
+# The stores every service talks to: PostgreSQL, Redis and the broker's
 # AMQP port. This is the egress side; the ingress side is the next policy.
+# The object store is restricted to inventory in its own pair of policies
+# below.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -192,6 +194,60 @@ spec:
           port: 6379
         - protocol: TCP
           port: 5672
+---
+# Item images: only inventory writes/reads the private object store API, and
+# the Gateway's Envoy proxy reads signed URLs for the media route.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-minio-inventory
+  labels:
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio
+      ports:
+        - protocol: TCP
+          port: 9000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-minio-ingress
+  labels:
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: minio
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: inventory
+      ports:
+        - protocol: TCP
+          port: 9000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+      ports:
+        - protocol: TCP
+          port: 9000
 ---
 # SMTP: notification sends the owner's summary, and the summary CronJob sends
 # the daily email. Nothing else speaks to Mailpit.

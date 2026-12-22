@@ -100,6 +100,27 @@ spec:
                   key: RABBITMQ_DEFAULT_PASS
             - name: INVENTORY_RABBITMQ_URL
               value: "amqp://$(RABBITMQ_DEFAULT_USER):$(RABBITMQ_DEFAULT_PASS)@rabbitmq:5672"
+
+            # --- item-image object store (bkdash-infra, private MinIO) ---
+            - name: MINIO_ENDPOINT
+              value: "http://minio:9000"
+            - name: MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bkdash-infra
+                  key: MINIO_ROOT_USER
+            - name: MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bkdash-infra
+                  key: MINIO_ROOT_PASSWORD
+            - name: MINIO_BUCKET
+              value: "bkdash-item-images"
+            # Signed GET links are built for this origin. Overlays replace it
+            # with their public Gateway address; the dev overlay uses
+            # http://localhost:8080 and the media HTTPRoute.
+            - name: MINIO_PUBLIC_ENDPOINT
+              value: "http://minio:9000"
           startupProbe:
             httpGet:
               path: /health/live

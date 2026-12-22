@@ -9,6 +9,7 @@ import { startPostgres, type StartedPostgres } from '@bkdash/testing';
 // Relative imports on purpose: the test exercises the inventory service's OWN
 // catalogue (the M1.1 pattern of record).
 import { CategoriesService } from '../src/catalog/categories.service.js';
+import type { ItemImageStorage } from '../src/catalog/item-image.storage.js';
 import { ItemsService } from '../src/catalog/items.service.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -28,6 +29,30 @@ const ACTOR = { userId: '0190f0aa-0000-7000-8000-000000000001' };
 const TANK_WATER_NAME = '\u062e\u0632\u0627\u0646 \u0645\u0627\u0621';
 const TANK_NAME_PART = '\u062e\u0632\u0627\u0646';
 
+/** A real 1x1 PNG: enough bytes to pass the signature check. */
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+  'base64',
+);
+
+class FakeImageStorage implements ItemImageStorage {
+  readonly objects = new Map<string, { body: Buffer; contentType: string }>();
+  readonly removed: string[] = [];
+
+  async put(key: string, body: Buffer, contentType: string): Promise<void> {
+    this.objects.set(key, { body, contentType });
+  }
+
+  async remove(key: string): Promise<void> {
+    this.removed.push(key);
+    this.objects.delete(key);
+  }
+
+  async signedUrl(key: string): Promise<string | null> {
+    return `https://media.test/${key}`;
+  }
+}
+
 /**
  * M2.2 verification (docs/tasks/m2.md): items CRUD with tank specs,
  * categories, the catalogue search over an Arabic name, `sku`/`unitCode`
@@ -41,6 +66,7 @@ describe('inventory items and categories (integration)', () => {
   let postgres: StartedPostgres;
   let items: ItemsRpcHandlers;
   let categories: CategoriesRpcHandlers;
+  let storage: FakeImageStorage;
 
   const repoRoot = path.resolve(fileURLToPath(import.meta.url), '../../../..');
 
@@ -103,8 +129,13 @@ describe('inventory items and categories (integration)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
+    storage = new FakeImageStorage();
     items = new ItemsRpcHandlers(
-      new ItemsService({ prisma, outbox: new OutboxService() }),
+      new ItemsService({
+        prisma,
+        outbox: new OutboxService(),
+        storage,
+      }),
     );
     categories = new CategoriesRpcHandlers(
       new CategoriesService({ prisma }),
@@ -346,6 +377,119 @@ describe('inventory items and categories (integration)', () => {
       itemId: '0190f0aa-0000-7000-8000-00000000dead',
     });
     expect(resolved).toEqual({ ok: false, reason: 'not_found' });
+  });
+
+  it('uploads, attaches, replaces and clears item images', async () => {
+    const uploaded = await items.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(uploaded.ok).toBe(true);
+    if (!uploaded.ok) return;
+    const firstKey = uploaded.image.imageKey;
+    expect(firstKey).toMatch(/^items\/.+\.png$/);
+    expect(uploaded.image.imageUrl).toBe(`https://media.test/${firstKey}`);
+    expect(storage.objects.get(firstKey)?.contentType).toBe('image/png');
+    expect(storage.objects.get(firstKey)?.body.equals(TINY_PNG)).toBe(true);
+
+    // A payload whose bytes are not the declared image is refused before put.
+    const invalid = await items.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: Buffer.from('not an image').toString('base64'),
+    });
+    expect(invalid).toEqual({ ok: false, reason: 'invalid_body' });
+
+    const created = await items.handleCreate({
+      actor: ACTOR,
+      sku: 'IMAGE-ITEM',
+      type: 'TRADED_GOOD',
+      name: 'Image item',
+      unitCode: 'PCS',
+      imageKey: firstKey,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const itemId = created.item.itemId;
+    expect(created.item.imageKey).toBe(firstKey);
+    expect(created.item.imageUrl).toBe(`https://media.test/${firstKey}`);
+
+    const secondUpload = await items.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(secondUpload.ok).toBe(true);
+    if (!secondUpload.ok) return;
+    const secondKey = secondUpload.image.imageKey;
+
+    const replaced = await items.handleUpdate({
+      actor: ACTOR,
+      itemId,
+      imageKey: secondKey,
+    });
+    expect(replaced.ok).toBe(true);
+    if (replaced.ok) {
+      expect(replaced.item.imageKey).toBe(secondKey);
+      expect(replaced.item.imageUrl).toBe(`https://media.test/${secondKey}`);
+    }
+    expect(storage.removed).toContain(firstKey);
+    expect(storage.objects.has(firstKey)).toBe(false);
+    expect(storage.objects.has(secondKey)).toBe(true);
+
+    const bulk = await items.handleImages({
+      itemIds: [itemId, '0190f0aa-0000-7000-8000-00000000dead'],
+    });
+    expect(bulk.images).toEqual([
+      {
+        itemId,
+        imageKey: secondKey,
+        imageUrl: `https://media.test/${secondKey}`,
+      },
+    ]);
+
+    const cleared = await items.handleUpdate({
+      actor: ACTOR,
+      itemId,
+      imageKey: null,
+    });
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok) {
+      expect(cleared.item.imageKey).toBeNull();
+      expect(cleared.item.imageUrl).toBeNull();
+    }
+    expect(storage.removed).toContain(secondKey);
+    expect(storage.objects.has(secondKey)).toBe(false);
+    const afterClear = await items.handleImages({ itemIds: [itemId] });
+    expect(afterClear.images).toEqual([
+      { itemId, imageKey: null, imageUrl: null },
+    ]);
+  });
+
+  it('refuses uploads and returns a null imageUrl when storage is disabled', async () => {
+    const withoutStorage = new ItemsRpcHandlers(
+      new ItemsService({ prisma, outbox: new OutboxService() }),
+    );
+    const upload = await withoutStorage.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(upload).toEqual({ ok: false, reason: 'service_unavailable' });
+
+    const created = await withoutStorage.handleCreate({
+      actor: ACTOR,
+      sku: 'NO-STORAGE',
+      type: 'TRADED_GOOD',
+      name: 'No storage item',
+      unitCode: 'PCS',
+      imageKey: 'items/kept.png',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.item.imageKey).toBe('items/kept.png');
+    expect(created.item.imageUrl).toBeNull();
   });
 
   it('creates, updates and lists categories', async () => {

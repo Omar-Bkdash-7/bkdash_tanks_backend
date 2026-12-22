@@ -1,11 +1,17 @@
 import {
   INVENTORY_ITEM_CHANGED_EVENT,
+  ITEM_IMAGE_MAX_BYTES,
   makeEventEnvelope,
   newEventId,
   type ItemArchiveMessage,
   type ItemArchiveResponse,
   type ItemCreateMessage,
   type ItemCreateResponse,
+  type ItemImageContentType,
+  type ItemImageUploadMessage,
+  type ItemImageUploadResponse,
+  type ItemImagesMessage,
+  type ItemImagesResponse,
   type ItemResolveMessage,
   type ItemResolveResponse,
   type ItemSnapshot,
@@ -18,6 +24,10 @@ import {
 import type { RpcHandlerContext } from '@bkdash/messaging';
 import { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
+import {
+  DisabledItemImageStorage,
+  type ItemImageStorage,
+} from './item-image.storage.js';
 
 /** Structural surface the catalogue needs (a client or a transaction). */
 type DbClient = Pick<
@@ -33,7 +43,7 @@ type DbClient = Pick<
 /** What an update decided inside its transaction (the duplicate reasons come
  * from the P2002 catch around it, the rest from the checks under the lock). */
 type ItemUpdateDecision =
-  | { ok: true; item: ItemWithRelations }
+  | { ok: true; item: ItemWithRelations; previousImageKey: string | null }
   | {
       ok: false;
       reason:
@@ -58,6 +68,42 @@ type ItemWithRelations = Prisma.ItemGetPayload<{ include: typeof ITEM_INCLUDE }>
 export interface ItemsServiceOptions {
   prisma: DbClient;
   outbox: OutboxService;
+  storage?: ItemImageStorage;
+}
+
+const IMAGE_EXTENSIONS: Record<ItemImageContentType, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+/** The file signature must match the declared content type: an HTML page
+ * renamed `.png` is not an image and must never reach the bucket. */
+function matchesImageSignature(
+  body: Buffer,
+  contentType: ItemImageContentType,
+): boolean {
+  if (contentType === 'image/jpeg') {
+    return body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
+  }
+  if (contentType === 'image/png') {
+    return (
+      body.length >= 8 &&
+      body[0] === 0x89 &&
+      body[1] === 0x50 &&
+      body[2] === 0x4e &&
+      body[3] === 0x47 &&
+      body[4] === 0x0d &&
+      body[5] === 0x0a &&
+      body[6] === 0x1a &&
+      body[7] === 0x0a
+    );
+  }
+  return (
+    body.length >= 12 &&
+    body.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    body.subarray(8, 12).toString('ascii') === 'WEBP'
+  );
 }
 
 function tankSpecColumns(spec: TankSpecFields): {
@@ -88,7 +134,10 @@ function tankSpecColumns(spec: TankSpecFields): {
 
 /** The catalogue snapshot every consumer sees (resolve and the management
  * responses share it): the row, its unit's display name and its tank specs. */
-export function toItemSnapshot(item: ItemWithRelations): ItemSnapshot {
+export function toItemSnapshot(
+  item: ItemWithRelations,
+  imageUrl: string | null = null,
+): ItemSnapshot {
   return {
     itemId: item.id,
     sku: item.sku,
@@ -102,6 +151,8 @@ export function toItemSnapshot(item: ItemWithRelations): ItemSnapshot {
     minStockLevel: item.minStockLevel === null ? null : item.minStockLevel.toString(),
     groupCode: item.groupCode,
     categoryId: item.categoryId,
+    imageKey: item.imageKey,
+    imageUrl,
     isActive: item.isActive,
     version: item.version,
     tankSpec:
@@ -171,10 +222,36 @@ function uniqueViolationReason(
 export class ItemsService {
   private readonly prisma: DbClient;
   private readonly outbox: OutboxService;
+  private readonly storage: ItemImageStorage;
 
   constructor(options: ItemsServiceOptions) {
     this.prisma = options.prisma;
     this.outbox = options.outbox;
+    this.storage = options.storage ?? new DisabledItemImageStorage();
+  }
+
+  /** Signs an image key (or null); a signing failure never breaks a read. */
+  private async imageUrlOf(imageKey: string | null): Promise<string | null> {
+    if (imageKey === null) return null;
+    try {
+      return await this.storage.signedUrl(imageKey);
+    } catch {
+      return null;
+    }
+  }
+
+  private async snapshotOf(item: ItemWithRelations): Promise<ItemSnapshot> {
+    return toItemSnapshot(item, await this.imageUrlOf(item.imageKey));
+  }
+
+  private async removeImage(imageKey: string | null): Promise<void> {
+    if (imageKey === null) return;
+    try {
+      await this.storage.remove(imageKey);
+    } catch {
+      // The item row already points at the new image (or none); a leftover
+      // object is invisible to every client and must not fail the write.
+    }
   }
 
   async create(
@@ -270,7 +347,7 @@ export class ItemsService {
     if (created === undefined) {
       throw new Error('items.create: the transaction produced no item');
     }
-    return { ok: true, item: toItemSnapshot(created) };
+    return { ok: true, item: await this.snapshotOf(created) };
   }
 
   async update(
@@ -421,7 +498,7 @@ export class ItemsService {
             }),
             { aggregateType: 'Item', aggregateId: updated.id },
           );
-          return { ok: true, item: updated };
+          return { ok: true, item: updated, previousImageKey: item.imageKey };
         },
       );
     } catch (error) {
@@ -433,9 +510,15 @@ export class ItemsService {
     }
 
     if (outcome.ok) {
-      return { ok: true, item: toItemSnapshot(outcome.item) };
+      if (
+        outcome.previousImageKey !== null &&
+        outcome.previousImageKey !== outcome.item.imageKey
+      ) {
+        await this.removeImage(outcome.previousImageKey);
+      }
+      return { ok: true, item: await this.snapshotOf(outcome.item) };
     }
-    return outcome;
+    return { ok: false, reason: outcome.reason };
   }
 
   async archive(
@@ -453,7 +536,7 @@ export class ItemsService {
       return { ok: false, reason: 'not_found' };
     }
     if (!current.isActive) {
-      return { ok: true, item: toItemSnapshot(current) };
+      return { ok: true, item: await this.snapshotOf(current) };
     }
 
     // Two concurrent archives must not both see an active row and publish
@@ -513,7 +596,7 @@ export class ItemsService {
     if (archived === null) {
       return { ok: false, reason: 'not_found' };
     }
-    return { ok: true, item: toItemSnapshot(archived) };
+    return { ok: true, item: await this.snapshotOf(archived) };
   }
 
   /** The catalogue search: archived rows are hidden unless asked for, and
@@ -566,7 +649,9 @@ export class ItemsService {
 
     return {
       ok: true,
-      items: items.map((item: ItemWithRelations) => toItemSnapshot(item)),
+      items: await Promise.all(
+        items.map((item: ItemWithRelations) => this.snapshotOf(item)),
+      ),
       total,
       limit: message.limit,
       offset: message.offset,
@@ -586,6 +671,55 @@ export class ItemsService {
     if (!item.isActive) {
       return { ok: false, reason: 'archived' };
     }
-    return { ok: true, item: toItemSnapshot(item) };
+    return { ok: true, item: await this.snapshotOf(item) };
+  }
+
+  /**
+   * Stores one item image and returns its key + signed link. The key is
+   * attached to an item by the normal create/update path (`imageKey`); an
+   * upload that is never attached leaves an unreferenced object, which is
+   * harmless and can be reaped by a later maintenance job.
+   */
+  async uploadImage(
+    message: ItemImageUploadMessage,
+  ): Promise<ItemImageUploadResponse> {
+    const body = Buffer.from(message.dataBase64, 'base64');
+    if (
+      body.length === 0 ||
+      body.length > ITEM_IMAGE_MAX_BYTES ||
+      !matchesImageSignature(body, message.contentType)
+    ) {
+      return { ok: false, reason: 'invalid_body' };
+    }
+
+    const key = `items/${newEventId()}.${IMAGE_EXTENSIONS[message.contentType]}`;
+    try {
+      await this.storage.put(key, body, message.contentType);
+    } catch {
+      return { ok: false, reason: 'service_unavailable' };
+    }
+    const imageUrl = await this.imageUrlOf(key);
+    if (imageUrl === null) {
+      await this.removeImage(key);
+      return { ok: false, reason: 'service_unavailable' };
+    }
+    return { ok: true, image: { imageKey: key, imageUrl } };
+  }
+
+  /** Bulk image lookup for the customer catalog join (ADR-057). Unknown ids
+   * are simply absent from the answer; an item without an image has nulls. */
+  async images(message: ItemImagesMessage): Promise<ItemImagesResponse> {
+    const rows = await this.prisma.item.findMany({
+      where: { id: { in: message.itemIds } },
+      select: { id: true, imageKey: true },
+    });
+    const images = await Promise.all(
+      rows.map(async (row) => ({
+        itemId: row.id,
+        imageKey: row.imageKey,
+        imageUrl: await this.imageUrlOf(row.imageKey),
+      })),
+    );
+    return { ok: true, images };
   }
 }

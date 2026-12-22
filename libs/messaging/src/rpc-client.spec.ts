@@ -37,6 +37,15 @@ function createMockReply(
   } as ConsumeMessage;
 }
 
+function publishCorrelationId(channel: MockChannel, callIndex: number): string {
+  const call = vi.mocked(channel.publish).mock.calls[callIndex];
+  const correlationId = call?.[3]?.correlationId;
+  if (typeof correlationId !== 'string') {
+    throw new Error(`publish ${callIndex} has no correlationId`);
+  }
+  return correlationId;
+}
+
 describe('RpcClient', () => {
   let channel: MockChannel;
   let client: RpcClient;
@@ -86,7 +95,7 @@ describe('RpcClient', () => {
       await client.start();
     });
 
-    it('resolves when reply arrives with matching correlationId', async () => {
+    it('resolves when reply arrives with matching per-request correlationId', async () => {
       const requestPromise = client.request(
         'test.exchange',
         'test.routing.key',
@@ -94,19 +103,25 @@ describe('RpcClient', () => {
         { correlationId: 'corr-123' },
       );
 
+      const requestId = publishCorrelationId(channel, 0);
+      expect(requestId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+      expect(requestId).not.toBe('corr-123');
       expect(channel.publish).toHaveBeenCalledWith(
         'test.exchange',
         'test.routing.key',
         Buffer.from(JSON.stringify({ data: 'request' }), 'utf8'),
         {
           replyTo: 'amq.rabbitmq.reply-to',
-          correlationId: 'corr-123',
+          correlationId: requestId,
           contentType: 'application/json',
           persistent: false,
+          headers: { 'x-correlation-id': 'corr-123' },
         },
       );
 
-      const reply = createMockReply('corr-123', {
+      const reply = createMockReply(requestId, {
         result: { data: 'response' },
       });
       consumeCallback(reply);
@@ -122,21 +137,42 @@ describe('RpcClient', () => {
         { data: 'request' },
         { correlationId: 'corr-timeout', timeoutMs: 500 },
       );
+      const requestId = publishCorrelationId(channel, 0);
       // Attach the rejection expectation synchronously: the timer fires during
       // advanceTimersByTimeAsync below, before any later await would.
-      const assertion = expect(requestPromise).rejects.toThrow(
-        'RPC request timeout after 500ms (correlationId: corr-timeout)',
-      );
+      const assertion = expect(requestPromise).rejects.toMatchObject({
+        message: 'RPC request timeout after 500ms (correlationId: corr-timeout)',
+        correlationId: 'corr-timeout',
+        requestId,
+      });
 
       await vi.advanceTimersByTimeAsync(500);
 
       await assertion;
 
       // Verify pending map is cleaned up (late reply should be ignored)
-      const lateReply = createMockReply('corr-timeout', {
+      const lateReply = createMockReply(requestId, {
         result: { data: 'late' },
       });
       expect(() => consumeCallback(lateReply)).not.toThrow();
+    });
+
+    it('uses the per-request id in the timeout error when no trace id was supplied', async () => {
+      const requestPromise = client.request(
+        'test.exchange',
+        'test.routing.key',
+        { data: 'request' },
+        { timeoutMs: 500 },
+      );
+      const requestId = publishCorrelationId(channel, 0);
+      const assertion = expect(requestPromise).rejects.toMatchObject({
+        message: `RPC request timeout after 500ms (correlationId: ${requestId})`,
+        correlationId: requestId,
+        requestId,
+      });
+
+      await vi.advanceTimersByTimeAsync(500);
+      await assertion;
     });
 
     it('handles concurrent requests without cross-contamination', async () => {
@@ -158,11 +194,55 @@ describe('RpcClient', () => {
         { data: 'req3' },
         { correlationId: 'corr-3' },
       );
+      const [id1, id2, id3] = [0, 1, 2].map((index) =>
+        publishCorrelationId(channel, index),
+      );
 
       // Reply to all requests before advancing timers
-      consumeCallback(createMockReply('corr-2', { result: 'response-2' }));
-      consumeCallback(createMockReply('corr-3', { result: 'response-3' }));
-      consumeCallback(createMockReply('corr-1', { result: 'response-1' }));
+      consumeCallback(createMockReply(id2, { result: 'response-2' }));
+      consumeCallback(createMockReply(id3, { result: 'response-3' }));
+      consumeCallback(createMockReply(id1, { result: 'response-1' }));
+
+      await vi.runAllTimersAsync();
+
+      await expect(request1).resolves.toBe('response-1');
+      await expect(request2).resolves.toBe('response-2');
+      await expect(request3).resolves.toBe('response-3');
+    });
+
+    it('keeps concurrent requests sharing one trace correlationId apart', async () => {
+      const request1 = client.request(
+        'test.exchange',
+        'key1',
+        { data: 'req1' },
+        { correlationId: 'trace-shared' },
+      );
+      const request2 = client.request(
+        'test.exchange',
+        'key2',
+        { data: 'req2' },
+        { correlationId: 'trace-shared' },
+      );
+      const request3 = client.request(
+        'test.exchange',
+        'key3',
+        { data: 'req3' },
+        { correlationId: 'trace-shared' },
+      );
+      const ids = [0, 1, 2].map((index) =>
+        publishCorrelationId(channel, index),
+      );
+      expect(new Set(ids).size).toBe(3);
+      for (const options of vi.mocked(channel.publish).mock.calls) {
+        expect(options[3]?.headers).toEqual({
+          'x-correlation-id': 'trace-shared',
+        });
+      }
+
+      // Replies arrive in a different order than the requests were sent.
+      consumeCallback(createMockReply(ids[2], { result: 'response-3' }));
+      consumeCallback(createMockReply(ids[0], { result: 'response-1' }));
+      consumeCallback(createMockReply(ids[1], { result: 'response-2' }));
 
       await vi.runAllTimersAsync();
 
@@ -178,8 +258,9 @@ describe('RpcClient', () => {
         { data: 'request' },
         { correlationId: 'corr-error' },
       );
+      const requestId = publishCorrelationId(channel, 0);
 
-      const reply = createMockReply('corr-error', {
+      const reply = createMockReply(requestId, {
         error: 'Server-side error occurred',
       });
       consumeCallback(reply);
@@ -188,7 +269,7 @@ describe('RpcClient', () => {
       await vi.runAllTimersAsync();
     });
 
-    it('generates correlationId when not provided', async () => {
+    it('generates a per-request correlationId and omits the trace header when not provided', async () => {
       const requestPromise = client.request('test.exchange', 'test.key', {
         data: 'request',
       });
@@ -199,6 +280,7 @@ describe('RpcClient', () => {
       expect(correlationId).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
       );
+      expect(publishCall[3]?.headers).toBeUndefined();
 
       // Send reply with the generated correlationId
       const reply = createMockReply(correlationId, { result: 'success' });
@@ -215,6 +297,7 @@ describe('RpcClient', () => {
         { data: 'request' },
         { correlationId: 'corr-valid' },
       );
+      const requestId = publishCorrelationId(channel, 0);
 
       // Send reply with no correlationId
       const invalidReply = {
@@ -225,7 +308,7 @@ describe('RpcClient', () => {
       consumeCallback(invalidReply);
 
       // Now send valid reply
-      const validReply = createMockReply('corr-valid', { result: 'data' });
+      const validReply = createMockReply(requestId, { result: 'data' });
       consumeCallback(validReply);
       await vi.runAllTimersAsync();
 
@@ -239,13 +322,20 @@ describe('RpcClient', () => {
         { data: 'request' },
         { correlationId: 'corr-known' },
       );
+      const requestId = publishCorrelationId(channel, 0);
+
+      // A reply keyed by the caller's trace id no longer matches the request.
+      const traceKeyedReply = createMockReply('corr-known', {
+        result: 'wrong',
+      });
+      expect(() => consumeCallback(traceKeyedReply)).not.toThrow();
 
       // Send reply for different correlationId
       const unknownReply = createMockReply('corr-unknown', { result: 'data' });
       expect(() => consumeCallback(unknownReply)).not.toThrow();
 
       // Send valid reply
-      const knownReply = createMockReply('corr-known', { result: 'data' });
+      const knownReply = createMockReply(requestId, { result: 'data' });
       consumeCallback(knownReply);
       await vi.runAllTimersAsync();
 
@@ -259,10 +349,11 @@ describe('RpcClient', () => {
         { data: 'request' },
         { correlationId: 'corr-bad-json' },
       );
+      const requestId = publishCorrelationId(channel, 0);
 
       const badReply = {
         content: Buffer.from('not-json', 'utf8'),
-        properties: { correlationId: 'corr-bad-json' },
+        properties: { correlationId: requestId },
         fields: {},
       } as ConsumeMessage;
       consumeCallback(badReply);
@@ -297,7 +388,9 @@ describe('RpcClient', () => {
         { correlationId: 'corr-fast' },
       );
 
-      consumeCallback(createMockReply('corr-fast', { result: 'fast' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'fast' }),
+      );
       await expect(requestPromise).resolves.toBe('fast');
 
       // Let the shared drain wait settle so no fake timer outlives the test.
@@ -315,7 +408,9 @@ describe('RpcClient', () => {
         { data: 'one' },
         { correlationId: 'corr-first' },
       );
-      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'first' }),
+      );
       await expect(first).resolves.toBe('first');
       expect(channel.publish).toHaveBeenCalledTimes(1);
 
@@ -331,7 +426,9 @@ describe('RpcClient', () => {
       await flushMicrotasks();
       expect(channel.publish).toHaveBeenCalledTimes(2);
 
-      consumeCallback(createMockReply('corr-second', { result: 'second' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 1), { result: 'second' }),
+      );
       await expect(second).resolves.toBe('second');
     });
 
@@ -360,7 +457,9 @@ describe('RpcClient', () => {
       await assertion;
 
       // The first message was already buffered and still answers normally.
-      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'first' }),
+      );
       await expect(first).resolves.toBe('first');
       expect(vi.getTimerCount()).toBe(0);
     });
@@ -396,9 +495,15 @@ describe('RpcClient', () => {
       await flushMicrotasks();
       expect(channel.publish).toHaveBeenCalledTimes(3);
 
-      consumeCallback(createMockReply('corr-one', { result: 'one' }));
-      consumeCallback(createMockReply('corr-two', { result: 'two' }));
-      consumeCallback(createMockReply('corr-three', { result: 'three' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'one' }),
+      );
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 1), { result: 'two' }),
+      );
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 2), { result: 'three' }),
+      );
 
       await expect(first).resolves.toBe('one');
       await expect(second).resolves.toBe('two');
@@ -428,7 +533,9 @@ describe('RpcClient', () => {
       await assertion;
       expect(channel.publish).toHaveBeenCalledTimes(1);
 
-      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'first' }),
+      );
       await expect(first).resolves.toBe('first');
       expect(vi.getTimerCount()).toBe(0);
     });
@@ -456,7 +563,9 @@ describe('RpcClient', () => {
       await assertion;
 
       channel.emit('drain');
-      consumeCallback(createMockReply('corr-first', { result: 'first' }));
+      consumeCallback(
+        createMockReply(publishCorrelationId(channel, 0), { result: 'first' }),
+      );
       await expect(first).resolves.toBe('first');
       expect(vi.getTimerCount()).toBe(0);
     });

@@ -1,0 +1,19 @@
+# minio — the object store Service (S3 API only; the console is not exposed).
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/part-of: bkdash
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: minio
+  ports:
+    - name: http
+      port: 80
+      targetPort: api
+    - name: console
+      port: 9001
+      targetPort: console

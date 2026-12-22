@@ -4,8 +4,10 @@
 # questions:
 #
 # 1. `bkdash` targets the Gateway: a request may take 30 seconds of upstream
-#    time before Envoy gives up, and a request body larger than 1Mi is rejected
-#    with 413 instead of being buffered without bound. `BufferAndLimit` is what
+#    time before Envoy gives up, and a request body larger than 8Mi is rejected
+#    with 413 instead of being buffered without bound. The 8Mi limit covers
+#    item-image uploads: a 5 MiB image is ~6.7 MB of base64 JSON plus the
+#    surrounding body. `BufferAndLimit` is what
 #    makes the number an actual maximum body size — the limit alone only counts
 #    what a later filter chose to buffer.
 #
@@ -30,7 +32,7 @@ spec:
       requestTimeout: 30s
   requestBuffer:
     mode: BufferAndLimit
-    limit: 1Mi
+    limit: 8Mi
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy

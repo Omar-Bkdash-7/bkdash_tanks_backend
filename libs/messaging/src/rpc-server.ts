@@ -1,9 +1,18 @@
 import type { Channel, ConsumeMessage } from 'amqplib';
+import {
+  CORRELATION_ID_HEADER,
+  isAcceptableCorrelationId,
+} from '@bkdash/common';
 import { InFlight } from './drain.js';
 
 /**
  * RPC server helper (docs/design/16-libs.md): consumes a request queue,
  * calls the handler, and replies with the same correlationId.
+ *
+ * The AMQP `correlationId` is the client's per-request reply key and is
+ * echoed unchanged. The handler's trace `correlationId` comes from the
+ * `x-correlation-id` header when present (concurrent requests from one trace
+ * each keep their own reply key), falling back to the AMQP property.
  *
  * - Queue is a durable classic queue (16-libs.md). RabbitMQ ≥ 4.2 deprecates
  *   transient non-exclusive queues and 4.3 closes connections that declare
@@ -75,7 +84,7 @@ export class RpcServer {
       const text = message.content.toString('utf8');
       const request = JSON.parse(text) as Req;
       const response = await handler(request, {
-        correlationId,
+        correlationId: traceCorrelationId(message) ?? correlationId,
         messageId: message.properties.messageId,
       });
 
@@ -112,9 +121,26 @@ export class RpcServer {
   }
 }
 
+/**
+ * The caller's trace correlation id from the request headers. The transport
+ * `correlationId` stays the reply-matching key, so handlers read the trace
+ * from `x-correlation-id` and old clients that only set the AMQP property
+ * still fall back to it.
+ */
+function traceCorrelationId(message: ConsumeMessage): string | undefined {
+  const headers = message.properties.headers as
+    | Record<string, unknown>
+    | undefined;
+  const value = headers?.[CORRELATION_ID_HEADER];
+  return isAcceptableCorrelationId(value) ? value : undefined;
+}
+
 /** Context handed to every RPC handler alongside the parsed request. */
 export interface RpcHandlerContext {
-  /** The request's `correlationId` AMQP property, when the client sent one. */
+  /**
+   * The request's trace correlation id: the `x-correlation-id` header when
+   * present, otherwise the AMQP `correlationId` property.
+   */
   correlationId?: string;
   /** The request's `messageId` AMQP property. */
   messageId?: string;

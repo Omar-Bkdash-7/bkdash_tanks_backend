@@ -230,6 +230,7 @@ jobs:
         run: |
           cp deploy/k8s/overlays/dev/secrets.example.yaml \
              deploy/k8s/overlays/dev/secrets.yaml
+          chmod 600 deploy/k8s/overlays/dev/secrets.yaml
           kubectl kustomize deploy/k8s/overlays/dev \
             | kubeconform -strict -ignore-missing-schemas -summary
 
