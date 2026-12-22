@@ -141,6 +141,20 @@ elif grep -q 'name: sales-db' "$OVERLAY_DIR/secrets.yaml"; then
   cp "$OVERLAY_DIR/secrets.example.yaml" "$OVERLAY_DIR/secrets.yaml"
 fi
 
+# Keep the secrets owner-only on every run, including copies created before
+# this rule. The generated development secrets file carries credentials; the
+# root .env and the Firebase service-account keys are placed by hand, so
+# tighten them here too when they exist.
+chmod 600 "$OVERLAY_DIR/secrets.yaml"
+if [ -f "$ROOT_DIR/.env" ]; then
+  chmod 600 "$ROOT_DIR/.env"
+fi
+for key_file in "$ROOT_DIR"/secrets/*.json; do
+  if [ -f "$key_file" ]; then
+    chmod 600 "$key_file"
+  fi
+done
+
 # --- 2. the cluster --------------------------------------------------------
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
   echo "== kind cluster '$CLUSTER_NAME' already exists"
