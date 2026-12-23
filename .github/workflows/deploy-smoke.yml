@@ -184,7 +184,7 @@ jobs:
 
       - name: Upload the state a failed walk left behind
         if: always() && (steps.m1m2.outcome != 'success' || steps.m3.outcome != 'success' || steps.m4.outcome != 'success')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kind-logs-early
           path: /tmp/k8s-logs-early
@@ -232,7 +232,7 @@ jobs:
       # read; it is the first thing to look at when this step is red.
       - name: Upload the acceptance report
         if: always() && steps.acceptance.outcome != 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: acceptance-report
           path: /tmp/acceptance-report.tsv
@@ -294,7 +294,7 @@ jobs:
 
       - name: Upload the cluster state and logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kind-logs
           path: /tmp/k8s-logs
