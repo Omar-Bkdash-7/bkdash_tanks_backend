@@ -1,4 +1,7 @@
 # minio — the object store Service (S3 API only; the console is not exposed).
+# The S3 API keeps MinIO's native port 9000: inventory and the maintenance
+# sweep connect to http://minio:9000, and the media HTTPRoute targets the same
+# port. Network policies select the pod on container port 9000 as well.
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,7 +15,7 @@ spec:
     app.kubernetes.io/name: minio
   ports:
     - name: http
-      port: 80
+      port: 9000
       targetPort: api
     - name: console
       port: 9001

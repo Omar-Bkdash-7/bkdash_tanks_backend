@@ -30,4 +30,4 @@ spec:
             value: /bkdash-item-images
       backendRefs:
         - name: minio
-          port: 80
+          port: 9000
