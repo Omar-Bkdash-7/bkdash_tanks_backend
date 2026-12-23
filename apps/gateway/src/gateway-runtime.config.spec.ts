@@ -17,6 +17,8 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
       windowSeconds: 60,
       otpLimit: 10,
       otpWindowSeconds: 60,
+      imageUploadLimit: 10,
+      imageUploadWindowSeconds: 60,
     });
   });
 
@@ -29,6 +31,8 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
       GATEWAY_RATE_LIMIT_WINDOW_SECONDS: '30',
       GATEWAY_RATE_LIMIT_OTP: '5',
       GATEWAY_RATE_LIMIT_OTP_WINDOW_SECONDS: '120',
+      GATEWAY_RATE_LIMIT_IMAGE_UPLOAD: '4',
+      GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS: '300',
       AUTH_OTP_RESEND_INTERVAL_SECONDS: '45',
     });
 
@@ -41,6 +45,8 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
       windowSeconds: 30,
       otpLimit: 5,
       otpWindowSeconds: 120,
+      imageUploadLimit: 4,
+      imageUploadWindowSeconds: 300,
     });
   });
 
@@ -54,6 +60,14 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
     expect(() =>
       loadGatewayRuntimeConfig({ GATEWAY_RATE_LIMIT_WINDOW_SECONDS: 'huge' }),
     ).toThrow(/GATEWAY_RATE_LIMIT_WINDOW_SECONDS/);
+    expect(() =>
+      loadGatewayRuntimeConfig({ GATEWAY_RATE_LIMIT_IMAGE_UPLOAD: '0' }),
+    ).toThrow(/GATEWAY_RATE_LIMIT_IMAGE_UPLOAD/);
+    expect(() =>
+      loadGatewayRuntimeConfig({
+        GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS: '0',
+      }),
+    ).toThrow(/GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS/);
     // A cooldown of zero would tell every client to resend at once.
     expect(() =>
       loadGatewayRuntimeConfig({ AUTH_OTP_RESEND_INTERVAL_SECONDS: '0' }),

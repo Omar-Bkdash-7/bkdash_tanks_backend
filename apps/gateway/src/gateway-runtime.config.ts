@@ -64,6 +64,14 @@ export interface GatewayRateLimitConfig {
   readonly otpLimit: number;
   /** The window (seconds) of the OTP limit. */
   readonly otpWindowSeconds: number;
+  /**
+   * The STRICTER limit on item-image uploads (the `@ImageUploadRoute` marker
+   * on `POST /v1/items/images`). Independent counter, keyed per user for the
+   * authenticated route.
+   */
+  readonly imageUploadLimit: number;
+  /** The window (seconds) of the image-upload limit. */
+  readonly imageUploadWindowSeconds: number;
 }
 
 const gatewayRuntimeSchema = z.object({
@@ -131,6 +139,20 @@ const gatewayRuntimeSchema = z.object({
     .max(86_400)
     .default(60)
     .describe('Window of the OTP limit'),
+  GATEWAY_RATE_LIMIT_IMAGE_UPLOAD: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1_000_000)
+    .default(10)
+    .describe('The stricter limit on item-image uploads (per user)'),
+  GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(86_400)
+    .default(60)
+    .describe('Window of the item-image upload limit'),
   GATEWAY_RATE_DEVIATION_WARN_PERCENT: z.coerce
     .number()
     .min(0)
@@ -178,6 +200,9 @@ export function loadGatewayRuntimeConfig(
       windowSeconds: variables.GATEWAY_RATE_LIMIT_WINDOW_SECONDS,
       otpLimit: variables.GATEWAY_RATE_LIMIT_OTP,
       otpWindowSeconds: variables.GATEWAY_RATE_LIMIT_OTP_WINDOW_SECONDS,
+      imageUploadLimit: variables.GATEWAY_RATE_LIMIT_IMAGE_UPLOAD,
+      imageUploadWindowSeconds:
+        variables.GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS,
     } satisfies GatewayRateLimitConfig),
     rateDeviationWarnPercent: variables.GATEWAY_RATE_DEVIATION_WARN_PERCENT,
   } satisfies GatewayRuntimeConfig);

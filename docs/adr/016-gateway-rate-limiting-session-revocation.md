@@ -56,14 +56,20 @@ the way an email is, and a uuid in a key is already opaque. The tracker
 carries a `|` separator (`user|{sub}` / `ip|{ip}`) so the key builder can
 split kind from identity unambiguously — IPv6's `:` never collides.
 
-### 3. Two named throttlers; the OTP one is gated by a route marker
+### 3. Named throttlers; the stricter ones are gated by route markers
 
 v6's guard loops over the GLOBAL throttler names only (route-level
 `@Throttle` only overrides numbers of existing names), so the stricter
 OTP limit is a second NAMED throttler (`otp`) whose `skipIf` reads an
 `@OtpRoute()` metadata marker (`bkdash.otpRoute`): it applies ONLY on the
 routes the marker decorates — a global un-gated `otp` throttler would
-spend the strict budget on EVERY route. The general `default` throttler
+spend the strict budget on EVERY route. Item-image uploads
+(`POST /v1/items/images`) carry `@ImageUploadRoute()` (`bkdash.imageUploadRoute`)
+and get a third named throttler (`image-upload`), keyed per user like the
+general authenticated budget: the upload accepts up to 5 MiB of base64 JSON,
+so it is damped to 10 per user per minute by default instead of sharing the
+60/minute general ceiling alone. Its keys are `rl:image-upload-user:{sub}`
+(and `rl:image-upload-ip:{ip}` if the route were ever anonymous). The general `default` throttler
 resolves its limit PER REQUEST: the user limit for authenticated
 requests (the tracker is `user|{sub}` — the JWT guard runs FIRST so
 `request.auth` exists), the IP limit for anonymous ones. Both scopes
@@ -78,8 +84,8 @@ the same reason the JWT guard exempts them. The 429 message is
 client-facing ("Too many requests, please try again later.") and the
 shared filter renders code `TOO_MANY_REQUESTS`; headers are the v6
 standard (`X-RateLimit-Limit/Remaining/Reset` + `Retry-After`, seconds),
-unsuffixed for the default throttler and `*-otp` suffixed for the named
-one (the framework's naming).
+unsuffixed for the default throttler and suffixed for the named ones
+(`*-otp`, `*-image-upload`; the framework's naming).
 
 ### 4. `GATEWAY_REDIS_URL` is REQUIRED at boot — per-instance state is the bug
 
@@ -91,8 +97,9 @@ revocation store in production is exactly the bug M1.8 exists to prevent
 — two replicas that each keep their own Map share nothing, and the
 verify item is void. The runtime (`loadGatewayRuntimeConfig`) carries
 the broker URL (optional → brokerless boots stay legitimate), the
-access-token TTL and the five limit knobs (defaults: ip 120, user 60,
-window 60s, otp 10, otp window 60s). DI tokens that carry values Nest
+access-token TTL and the seven limit knobs (defaults: ip 120, user 60,
+window 60s, otp 10, otp window 60s, image upload 10, image-upload window
+60s). DI tokens that carry values Nest
 cannot resolve alone live in `apps/gateway/src/tokens.ts` — NOT in
 app.module.ts — because the guards and the runner import them too, and a
 provider importing its own module would be a circular import.

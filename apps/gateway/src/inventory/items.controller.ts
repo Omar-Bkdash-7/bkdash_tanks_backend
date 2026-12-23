@@ -52,6 +52,7 @@ import {
 } from '@bkdash/contracts';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
+import { ImageUploadRoute } from '../throttle/throttler.setup.js';
 import { DOMAIN_RPC, ITEM_LIST_CACHE } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
@@ -270,6 +271,7 @@ export class ItemsController {
 
   @Post('images')
   @HttpCode(HttpStatus.CREATED)
+  @ImageUploadRoute()
   @RequirePermissions('inventory:adjust')
   @ApiOperation({
     summary: 'Upload an item image',

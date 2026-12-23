@@ -22,6 +22,19 @@ export const OtpRoute = (): MethodDecorator & ClassDecorator =>
   SetMetadata(OTP_ROUTE_KEY, true);
 
 /**
+ * Metadata key of the image-upload route marker: `POST /v1/items/images`
+ * carries `@ImageUploadRoute()` so the stricter `image-upload` throttler
+ * applies only there. Uploads accept up to 5 MiB of base64 JSON, so a
+ * per-user budget below the general ceiling keeps one client from spending its
+ * whole request budget on expensive writes.
+ */
+export const IMAGE_UPLOAD_ROUTE_KEY = 'bkdash.imageUploadRoute';
+
+/** Marks a route (or a whole controller) as an item-image upload route. */
+export const ImageUploadRoute = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(IMAGE_UPLOAD_ROUTE_KEY, true);
+
+/**
  * The shared-health-module probe paths — the throttler skips them for the
  * same reason the JWT guard does (the k8s probes cannot carry decorators
  * and must never be rate-limited away).
@@ -47,7 +60,7 @@ export class GatewayThrottlerGuard extends ThrottlerGuard {
 }
 
 /**
- * Builds the `ThrottlerModuleOptions` (docs/tasks/m1.md M1.8): TWO named
+ * Builds the `ThrottlerModuleOptions` (docs/tasks/m1.md M1.8): named
  * throttlers over ONE shared store —
  *
  * - `default`: the GENERAL window limit, per IP for anonymous requests and
@@ -58,9 +71,15 @@ export class GatewayThrottlerGuard extends ThrottlerGuard {
  *   controller) carries `@OtpRoute()` (`skipIf` gates it on the marker),
  *   keyed per IP — OTP routes are unauthenticated, so a client flooding
  *   `/otp/request` trips it long before the general IP budget.
+ * - `image-upload`: the STRICTER limit, applied ONLY where the route (or its
+ *   controller) carries `@ImageUploadRoute()` (`skipIf` gates it on the
+ *   marker), keyed per user for the authenticated upload route (per IP if it
+ *   were ever anonymous) - image uploads are the most expensive request the
+ *   API accepts, so they get their own damper below the general ceiling.
  *
  * The keys are the design's `rl:{scope}:{key}` VERBATIM (no hashing): the
- * scope names the limiter (`general-ip`, `general-user`, `otp-ip`), the key
+ * scope names the limiter (`general-ip`, `general-user`, `otp-ip`,
+ * `image-upload-user`), the key
  * is the identifier. Readable keys make `redis-cli` a debugging tool.
  */
 export function buildThrottlerOptions(options: {
@@ -105,6 +124,18 @@ export function buildThrottlerOptions(options: {
           return !isOtp;
         },
       },
+      {
+        name: 'image-upload',
+        limit: options.rateLimit.imageUploadLimit,
+        ttl: options.rateLimit.imageUploadWindowSeconds * 1000,
+        skipIf: (context: ExecutionContext): boolean => {
+          const isImageUpload = reflector.getAllAndOverride<boolean>(
+            IMAGE_UPLOAD_ROUTE_KEY,
+            [context.getHandler(), context.getClass()],
+          );
+          return !isImageUpload;
+        },
+      },
     ],
     storage: options.storage,
     getTracker: (request: Record<string, unknown>): string =>
@@ -118,7 +149,7 @@ export function buildThrottlerOptions(options: {
       const kind = tracker.slice(0, separator);
       const identity = tracker.slice(separator + 1);
       // 'default' is the general budget; every other name names its own
-      // scope (the stricter otp budget).
+      // scope (the stricter otp and image-upload budgets).
       const scope =
         throttlerName === 'default'
           ? `general-${kind}`
