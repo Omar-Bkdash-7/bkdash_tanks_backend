@@ -170,26 +170,33 @@ export class ItemsController {
     status: 200,
     description: 'The page; every item carries imageKey/imageUrl (null when none)',
     schema: {
-      type: 'object',
-      required: ['items', 'total', 'limit', 'offset'],
-      properties: {
-        items: { type: 'array', items: { type: 'object' } },
-        total: { type: 'integer', example: 1 },
-        limit: { type: 'integer', example: 20 },
-        offset: { type: 'integer', example: 0 },
-      },
+      // The model comes from the reply schema minus `ok`; the example stays.
+      ...zodBodySchema(itemListPageSchema),
       example: {
         items: [
           {
             itemId: '018f0000-0000-7cc2-9d3e-0000000000a1',
             sku: 'TANK-1000-L',
+            barcode: null,
             name: 'Tank 1000 L',
+            nameEn: 'Tank 1000 L',
             type: 'FINISHED_GOOD',
             unitCode: 'PCS',
+            unitName: 'Piece',
+            allowNegative: false,
+            minStockLevel: '0',
+            groupCode: 'TANKS',
+            categoryId: null,
             imageKey: null,
             imageUrl: null,
             isActive: true,
             version: 1,
+            tankSpec: {
+              itemId: '018f0000-0000-7cc2-9d3e-0000000000a1',
+              capacityLiters: 1000,
+              shape: 'VERTICAL_CYLINDER',
+              color: 'blue',
+            },
           },
         ],
         total: 1,
