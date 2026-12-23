@@ -1,24 +1,11 @@
 import { z } from 'zod';
-import {
-  bomCreateMessageSchema,
-  bomUpdateMessageSchema,
-  businessDateSchema,
-  equipmentCreateMessageSchema,
-  equipmentUpdateMessageSchema,
-  fuelCreateMessageSchema,
-  fuelVoidMessageSchema,
-  runCancelMessageSchema,
-  runCompleteMessageSchema,
-  runCreateMessageSchema,
-  runReverseMessageSchema,
-  runUpdateMessageSchema,
-} from '@bkdash/contracts';
+import { businessDateSchema } from '@bkdash/contracts';
 
 /**
- * The HTTP boundary schemas of the production routes (M3.7,
- * 07-production.md): the list queries, with the paging strings coerced, and
- * the bodies derived from the contract messages minus the fields the gateway
- * owns (the actor from the token, the id from the path).
+ * The HTTP list-query schemas of the production routes (M3.7,
+ * 07-production.md), with the paging strings coerced. The request bodies stay
+ * next to their controller: the OpenAPI generator reads each body schema from
+ * the controller file that pipes it.
  */
 
 export const idParam = z.uuid();
@@ -68,19 +55,3 @@ export const fuelListQuery = z
     ...listQuery,
   })
   .strict();
-
-/** `actor` is the gateway's, never the body's (the M2.11 convention). */
-export const equipmentCreateBody = equipmentCreateMessageSchema.omit({ actor: true });
-export const equipmentUpdateBody = equipmentUpdateMessageSchema.omit({
-  actor: true,
-  equipmentId: true,
-});
-export const bomCreateBody = bomCreateMessageSchema.omit({ actor: true });
-export const bomUpdateBody = bomUpdateMessageSchema.omit({ actor: true, bomId: true });
-export const runCreateBody = runCreateMessageSchema.omit({ actor: true });
-export const runUpdateBody = runUpdateMessageSchema.omit({ actor: true, runId: true });
-export const runCancelBody = runCancelMessageSchema.omit({ actor: true, runId: true });
-export const runReverseBody = runReverseMessageSchema.omit({ actor: true, runId: true });
-export const runCompleteBody = runCompleteMessageSchema.omit({ actor: true, runId: true });
-export const fuelCreateBody = fuelCreateMessageSchema.omit({ actor: true });
-export const fuelVoidBody = fuelVoidMessageSchema.omit({ actor: true, usageId: true });

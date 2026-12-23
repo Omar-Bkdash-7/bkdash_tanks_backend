@@ -40,7 +40,10 @@ import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
-import { bomCreateBody, bomListQuery, bomUpdateBody, idParam } from './production.schemas.js';
+import { bomListQuery, idParam } from './production.schemas.js';
+
+const bomCreateBody = bomCreateMessageSchema.omit({ actor: true });
+const bomUpdateBody = bomUpdateMessageSchema.omit({ actor: true, bomId: true });
 
 /**
  * The bill-of-materials routes of the production surface (M3.7,

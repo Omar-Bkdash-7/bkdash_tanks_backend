@@ -36,7 +36,10 @@ import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
-import { fuelCreateBody, fuelListQuery, fuelVoidBody, idParam } from './production.schemas.js';
+import { fuelListQuery, idParam } from './production.schemas.js';
+
+const fuelCreateBody = fuelCreateMessageSchema.omit({ actor: true });
+const fuelVoidBody = fuelVoidMessageSchema.omit({ actor: true, usageId: true });
 
 /**
  * The fuel-log routes of the production surface (M3.7, 07-production.md):

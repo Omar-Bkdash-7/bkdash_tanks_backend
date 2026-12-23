@@ -51,15 +51,13 @@ import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
-import {
-  idParam,
-  runCancelBody,
-  runCompleteBody,
-  runCreateBody,
-  runReverseBody,
-  runsListQuery,
-  runUpdateBody,
-} from './production.schemas.js';
+import { idParam, runsListQuery } from './production.schemas.js';
+
+const runCreateBody = runCreateMessageSchema.omit({ actor: true });
+const runUpdateBody = runUpdateMessageSchema.omit({ actor: true, runId: true });
+const runCancelBody = runCancelMessageSchema.omit({ actor: true, runId: true });
+const runReverseBody = runReverseMessageSchema.omit({ actor: true, runId: true });
+const runCompleteBody = runCompleteMessageSchema.omit({ actor: true, runId: true });
 
 /**
  * The production-run routes (M3.7, 07-production.md):

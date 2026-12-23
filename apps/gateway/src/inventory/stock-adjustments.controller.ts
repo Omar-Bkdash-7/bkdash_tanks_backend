@@ -96,15 +96,6 @@ const listQuerySchema = z
   })
   .strict();
 
-const confirmBodySchema = adjustmentConfirmMessageSchema.omit({
-  actor: true,
-  adjustmentId: true,
-});
-const cancelBodySchema = adjustmentCancelMessageSchema.omit({
-  actor: true,
-  adjustmentId: true,
-});
-
 const OPENING_EXAMPLE = {
   type: 'OPENING',
   businessDate: '2026-01-01',
@@ -216,8 +207,8 @@ export class StockAdjustmentsController {
   })
   async confirm(
     @Param('adjustmentId', new Pipe(adjustmentId)) adjustmentId: string,
-    @Body(new Pipe(confirmBodySchema))
-    body: z.infer<typeof confirmBodySchema>,
+    @Body(new Pipe(z.object({ expectedVersion: z.number().int().min(1).optional() }).strict()))
+    body: { expectedVersion?: number },
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ adjustment: AdjustmentSnapshot }> {
     const payload: AdjustmentConfirmMessage = {
@@ -242,8 +233,8 @@ export class StockAdjustmentsController {
   @ApiOperation({ summary: 'Cancel a confirmed or draft adjustment' })
   async cancel(
     @Param('adjustmentId', new Pipe(adjustmentId)) adjustmentId: string,
-    @Body(new Pipe(cancelBodySchema))
-    body: z.infer<typeof cancelBodySchema>,
+    @Body(new Pipe(z.object({ reason: z.string().trim().min(1).max(2_000).optional() }).strict()))
+    body: { reason?: string },
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ adjustment: AdjustmentSnapshot }> {
     const payload: AdjustmentCancelMessage = {
