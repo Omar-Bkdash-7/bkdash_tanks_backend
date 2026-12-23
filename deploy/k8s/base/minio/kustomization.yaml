@@ -4,15 +4,3 @@ kind: Kustomization
 resources:
   - statefulset.yaml
   - service.yaml
-  # Daily item-image snapshot to the minio-backup volume.
-  - backup-pvc.yaml
-  - backup-cronjob.yaml
-
-generatorOptions:
-  disableNameSuffixHash: true
-
-configMapGenerator:
-  - name: minio-backup
-    files:
-      - backup.sh
-      - restore.sh

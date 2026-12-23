@@ -195,9 +195,9 @@ spec:
         - protocol: TCP
           port: 5672
 ---
-# Item images: only inventory, its nightly orphan sweep and the daily backup /
-# on-demand restore pods touch the private object store API, and the Gateway's
-# Envoy proxy reads signed URLs for the media route.
+# Item images: only inventory and its nightly orphan sweep write/read the
+# private object store API, and the Gateway's Envoy proxy reads signed URLs for
+# the media route.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -243,29 +243,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-minio-backup
-  labels:
-    app.kubernetes.io/part-of: bkdash
-spec:
-  # Both the minio-backup CronJob and the restore pod started by
-  # scripts/ops/restore-minio.sh carry app.kubernetes.io/name: minio-backup.
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: minio-backup
-  policyTypes:
-    - Egress
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: minio
-      ports:
-        - protocol: TCP
-          port: 9000
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: allow-minio-ingress
   labels:
     app.kubernetes.io/part-of: bkdash
@@ -283,9 +260,6 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: maintenance-inventory
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: minio-backup
       ports:
         - protocol: TCP
           port: 9000

@@ -31,7 +31,6 @@ Infrastructure (M1.11):
 | Redis 8 | StatefulSet, 1Gi claim, `appendonly` | `redis:6379` |
 | RabbitMQ 4.3 | StatefulSet, 1Gi claim, management on | `rabbitmq:5672`, `rabbitmq:15672` |
 | Mailpit v1.33.1 | Deployment, ephemeral inbox | `mailpit:1025`, `mailpit:8025` |
-| MinIO (pinned mirror) | StatefulSet, 5Gi item-image claim, private S3 API | `minio:9000` |
 
 Applications (M1.12.1, grown through M5.10):
 
@@ -52,7 +51,6 @@ Applications (M1.12.1, grown through M5.10):
 | `procurement-suppliers-reconcile` | CronJob calling an RPC (M6.4) | hourly at :27 |
 | `postgres-backup` | CronJob, `pg_dump -Fc` of the eight databases to the `postgres-backup` claim, keep 7 (M6.5) | 02:15 |
 | `rabbitmq-definitions-backup` | CronJob, broker definitions to the same claim, keep 7 (M6.5) | 02:50 |
-| `minio-backup` | CronJob, daily mirror of `bkdash-item-images` to the `minio-backup` claim, keep 7 | 02:35 |
 
 `migrate-auth` also seeds the bootstrap ADMIN (`admin@bkdash.local` by
 `deploy/k8s/overlays/dev/secrets.example.yaml`), `migrate-inventory` seeds the
@@ -71,16 +69,13 @@ NodePort pinned to node ports 80 and 8443 (see the Gateway API section below).
 Plain HTTP stays on `localhost:8080`; `https://bkdash.localtest.me:8443` is the
 TLS entry point, and the same name on 8080 redirects to it (M6.7).
 
-Only PostgreSQL, RabbitMQ, MinIO and Redis keep data, in the cluster's own
-claims. Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which is
-what a development inbox should do.
+Only PostgreSQL, RabbitMQ and Redis keep data, in the cluster's own claims.
+Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which is what a
+development inbox should do.
 
 The `postgres-backup` claim is separate from PostgreSQL's data claim: the daily
-dumps and the RabbitMQ definitions land there, seven of each (M6.5). The
-`minio-backup` claim (10 Gi) holds seven daily snapshots of the item-image
-bucket under `/backups/minio/<UTC date>/bkdash-item-images`. Restoring databases
-is `scripts/ops/restore-database.sh` and restoring item images is
-`scripts/ops/restore-minio.sh`, both documented in
+dumps and the RabbitMQ definitions land there, seven of each (M6.5). Restoring
+is `scripts/ops/restore-database.sh`, documented in
 `docs/runbooks/backup-restore.md`. Redis is deliberately not backed up — OTPs
 and rate-limit counters are all it holds.
 
@@ -112,10 +107,6 @@ and rate-limit counters are all it holds.
                                        claim and the daily dump CronJob (M6.5)
       rabbitmq/                        StatefulSet, Service, the definitions
                                        export CronJob to that claim (M6.5)
-      minio/                           StatefulSet, Service on 9000, the
-                                       backup/restore scripts as
-                                       configMapGenerator sources, the backup
-                                       claim and daily mirror CronJob
     overlays/dev/                      the local stage: `:local` image tags,
                                        two gateway replicas, the stage label and
                                        the three development Secrets

@@ -70,23 +70,6 @@ one only as a command in its README.
    data. `appendonly` is on for the dev stack's convenience, but no backup
    captures it and a restore does not need it.
 
-9. **Item images get their own daily mirror.** The private MinIO bucket
-   (`bkdash-item-images`) is not in PostgreSQL, and the media route only serves
-   signed links, so a lost object-store volume would leave every `image_key`
-   pointing at a missing image. `minio-backup` runs the pinned MinIO image's
-   bundled `mc` (same image as the StatefulSet) to mirror the bucket to the
-   separate `minio-backup` PVC, one full snapshot directory per UTC date under
-   `/backups/minio/<date>/<bucket>`, keeping seven copies. The mirror writes to
-   a `.partial` directory and renames only after `mc mirror` exits 0, so a
-   crash never produces a snapshot that looks complete. A snapshot is a full
-   copy rather than an incremental mirror of the current bucket: a deletion or
-   overwrite in MinIO must not propagate into the backup. A missing bucket
-   (before the first upload) is logged and exits 0. Restoring is
-   `scripts/ops/restore-minio.sh` → `restore.sh`, which mirrors a chosen
-   snapshot back with `--overwrite --remove` so the bucket matches the snapshot
-   exactly; that removes images uploaded after the snapshot and is documented
-   as a deliberate restore, not a casual operation.
-
 ## Consequences
 
 - Seven daily copies of eight databases plus seven definitions files fit the 2
@@ -95,13 +78,8 @@ one only as a command in its README.
 - A restore is proven by comparing row counts and customer balances, which
   catches a dump that restored "successfully" but incompletely — the runbook
   makes that comparison a step, not an optional check.
-- The dump runs at 02:15, the image mirror at 02:35 and the definitions export
-  at 02:50, before the 03:10 retention sweeps: a backup never races a sweep in
-  the same minute. The database dumps and definitions share the ReadWriteOnce
-  `postgres-backup` claim at different times; the image mirror has its own
-  10 Gi `minio-backup` claim so seven full snapshots of the 5 Gi bucket can fit
-  as image count grows, and a production stage still needs off-host copies for
-  the same reason the database claim does.
-- `kubectl create job --from=cronjob/postgres-backup` and
-  `kubectl create job --from=cronjob/minio-backup` are the manual paths the
-  runbook documents, alongside `scripts/ops/restore-minio.sh` for item images.
+- The dump runs at 02:15 and the definitions export at 02:50, before the 03:10
+  retention sweeps: a backup never races a sweep in the same minute, and the
+  ReadWriteOnce volume never has two writers.
+- `kubectl create job --from=cronjob/postgres-backup` is the manual path the
+  runbook documents; it is the same path M6.4 verification uses.
