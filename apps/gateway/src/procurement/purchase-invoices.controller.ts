@@ -135,6 +135,15 @@ export const updateBodySchema = z
   })
   .strict();
 
+const confirmBodySchema = purchaseInvoiceConfirmMessageSchema.omit({
+  actor: true,
+  invoiceId: true,
+});
+const cancelBodySchema = purchaseInvoiceCancelMessageSchema.omit({
+  actor: true,
+  invoiceId: true,
+});
+
 const INVOICE_EXAMPLE = {
   supplierId: '018f0000-0000-7cc2-9d3e-0000000000b1',
   supplierInvoiceNo: 'INV-2291',
@@ -264,12 +273,8 @@ export class PurchaseInvoicesController {
   })
   async confirm(
     @Param('invoiceId', new ZodValidationPipe(invoiceId)) invoiceId: string,
-    @Body(
-      new ZodValidationPipe(
-        z.object({ expectedVersion: z.number().int().min(1).optional() }).strict(),
-      ),
-    )
-    body: { expectedVersion?: number },
+    @Body(new ZodValidationPipe(confirmBodySchema))
+    body: z.infer<typeof confirmBodySchema>,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ invoice: PurchaseInvoiceSnapshot }> {
     const payload: PurchaseInvoiceConfirmMessage = {
@@ -298,12 +303,8 @@ export class PurchaseInvoicesController {
   })
   async cancel(
     @Param('invoiceId', new ZodValidationPipe(invoiceId)) invoiceId: string,
-    @Body(
-      new ZodValidationPipe(
-        z.object({ reason: z.string().trim().min(1).max(2_000).optional() }).strict(),
-      ),
-    )
-    body: { reason?: string },
+    @Body(new ZodValidationPipe(cancelBodySchema))
+    body: z.infer<typeof cancelBodySchema>,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ invoice: PurchaseInvoiceSnapshot }> {
     const payload: PurchaseInvoiceCancelMessage = {

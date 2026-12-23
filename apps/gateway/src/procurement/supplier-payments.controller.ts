@@ -96,6 +96,11 @@ export const createBodySchema = z
   })
   .strict();
 
+const voidBodySchema = supplierPaymentVoidMessageSchema.omit({
+  actor: true,
+  paymentId: true,
+});
+
 const PAYMENT_EXAMPLE = {
   supplierId: '018f0000-0000-7cc2-9d3e-0000000000b1',
   paymentDate: '2026-04-10',
@@ -207,8 +212,8 @@ export class SupplierPaymentsController {
   })
   async void(
     @Param('paymentId', new ZodValidationPipe(paymentId)) paymentId: string,
-    @Body(new ZodValidationPipe(z.object({ reason: z.string().trim().min(1).max(2_000).optional() }).strict()))
-    body: { reason?: string },
+    @Body(new ZodValidationPipe(voidBodySchema))
+    body: z.infer<typeof voidBodySchema>,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ payment: SupplierPaymentSnapshot }> {
     const payload: SupplierPaymentVoidMessage = {

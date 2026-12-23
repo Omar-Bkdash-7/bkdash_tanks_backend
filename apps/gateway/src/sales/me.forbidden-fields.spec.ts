@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forbiddenOrderFields } from './me.controller.js';
+import { forbiddenOrderFields } from './me.rules.js';
 
 /**
  * The customer order route must REFUSE the fields the server owns (P0.5).
