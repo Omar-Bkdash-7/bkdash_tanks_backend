@@ -16,9 +16,11 @@ import {
 } from '@bkdash/common';
 import { configureMoney } from '@bkdash/money';
 import {
+  startMinio,
   startPostgres,
   startRabbitMq,
   startRedis,
+  type StartedMinio,
   type StartedPostgres,
   type StartedRabbitMq,
   type StartedRedis,
@@ -67,6 +69,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
   let procurementDb: StartedPostgres;
   let rabbit: StartedRabbitMq;
   let redis: StartedRedis;
+  let minio: StartedMinio;
   let inventoryApp: INestApplication;
   let procurementApp: INestApplication;
   let gateway: INestApplication<App>;
@@ -147,10 +150,26 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     procurementDb = await startPostgres();
     rabbit = await startRabbitMq();
     redis = await startRedis();
+    minio = await startMinio();
     migrate('inventory', inventoryDb.url);
     migrate('procurement', procurementDb.url);
 
     const logger = createLogger({ level: 'silent' });
+
+    // The inventory runner builds its image storage from the environment when
+    // its RPC session opens during app init, so point it at the real MinIO
+    // container for this boot and restore the environment afterwards.
+    const minioEnv = {
+      MINIO_ENDPOINT: minio.endpoint,
+      MINIO_PUBLIC_ENDPOINT: minio.endpoint,
+      MINIO_ACCESS_KEY: minio.accessKey,
+      MINIO_SECRET_KEY: minio.secretKey,
+      MINIO_BUCKET: 'bkdash-item-images',
+    };
+    const previousMinioEnv = Object.fromEntries(
+      Object.keys(minioEnv).map((name) => [name, process.env[name]]),
+    );
+    Object.assign(process.env, minioEnv);
     inventoryApp = (
       await Test.createTestingModule({
         imports: [
@@ -164,6 +183,13 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       }).compile()
     ).createNestApplication();
     await inventoryApp.init();
+    for (const [name, previous] of Object.entries(previousMinioEnv)) {
+      if (previous === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = previous;
+      }
+    }
 
     // The catalogue needs its units before an item can name one (the seed's
     // concern; the e2e inserts the one it uses).
@@ -242,6 +268,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     await gateway?.close().catch(() => undefined);
     await procurementApp?.close().catch(() => undefined);
     await inventoryApp?.close().catch(() => undefined);
+    await minio?.stop();
     await redis?.stop();
     await rabbit?.stop();
     await procurementDb?.stop();
