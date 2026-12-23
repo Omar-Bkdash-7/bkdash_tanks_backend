@@ -45,9 +45,10 @@ stuck-return monitors already exist as RPC CronJobs).
    | `refresh_tokens` (expired) | deleted at `expires_at` | a token past its lifetime can never be presented, rotated or revoked again |
    | `auth_events` | 90 days | the security trail's window; the auth database alone |
    | `notifications` (`SENT`/`FAILED`) | 90 days after `created_at` | the notification database alone; `QUEUED` is in flight and `SUPPRESSED` records an opt-out decision, so neither is pruned |
+   | `devices` (`push_enabled = false`) | 30 days after `updated_at` | dead tokens are disabled on permanent FCM errors; the delay lets a re-registration re-enable the row, and only rows that stayed disabled are pruned |
 
    Every service sweeps the first three; auth adds the next two and notification
-   adds the ledger sweep.
+   adds the ledger and disabled-device sweeps.
 
 3. **The schedule is staggered** (03:10–03:45 by service, one per five
    minutes) so eight sweeps do not hit PostgreSQL on the same tick.

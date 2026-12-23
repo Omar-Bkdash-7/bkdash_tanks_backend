@@ -20,6 +20,7 @@ service owns.
 | Expired refresh tokens | `refresh_tokens` (auth only) | Deleted at `expires_at` | `maintenance-auth` |
 | Security events | `auth_events` (auth only) | 90 days after `created_at` | `maintenance-auth` |
 | Notification delivery ledger | `notifications` (notification only) | 90 days after `created_at` for `SENT` and `FAILED` rows; `QUEUED`/`SUPPRESSED` rows are never pruned | `maintenance-notification` |
+| Disabled push devices | `devices` (notification only) | 30 days after `updated_at` while `push_enabled = false` (dead FCM tokens or explicit opt-outs); re-registering re-enables the row before the sweep | `maintenance-notification` |
 | Financial/audit documents | service tables, `audit_trail` | Not automatically pruned; kept for accounting and audit history | none |
 
 The retention indexes (`outbox_events_published_at_idx`,
@@ -30,6 +31,13 @@ batched delete index-backed instead of scanning the whole table. See ADR-072
 record (`docs/tasks/verification/m6.4-verification.md`). Notification rows still
 in `QUEUED` or `SUPPRESSED` are deliberately kept: a queued row is in flight and
 a suppressed row records an opt-out decision.
+
+Push devices are disabled automatically when Firebase reports a permanent token
+error (`messaging/registration-token-not-registered` or
+`messaging/invalid-registration-token`); transient errors leave the device
+enabled so a later notification can retry. The maintenance sweep only deletes
+rows that have stayed disabled for the whole 30-day window, which gives a
+re-registration (or an operator) time to re-enable the row.
 
 ## Backups and broker definitions
 

@@ -8,13 +8,14 @@
  * dedupe horizon, expired `idempotency_keys`, and — in the auth database only —
  * expired `refresh_tokens` and old `auth_events`. The notification database
  * also drops SENT/FAILED delivery-ledger rows past its retention window (never
- * QUEUED or SUPPRESSED rows). Every service database has the first three, so
- * the same script runs everywhere with the service's own DATABASE_URL and skips
- * a table it does not have.
+ * QUEUED or SUPPRESSED rows) and disabled device rows that were not refreshed
+ * for its inactive-device window. Every service database has the first three,
+ * so the same script runs everywhere with the service's own DATABASE_URL and
+ * skips a table it does not have.
  *
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --processed-days=14 --idempotency
  *   node scripts/ops/maintenance.mjs --refresh-tokens --auth-events-days=90
- *   node scripts/ops/maintenance.mjs --notifications-days=90
+ *   node scripts/ops/maintenance.mjs --notifications-days=90 --inactive-devices-days=30
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --dry-run
  *
  * Deletes run in bounded batches (5000 rows) so a first run on a large table
@@ -28,7 +29,7 @@ import pg from 'pg';
 const USAGE =
   'usage: maintenance.mjs [--outbox-days=N] [--processed-days=N] ' +
   '[--idempotency] [--refresh-tokens] [--auth-events-days=N] ' +
-  '[--notifications-days=N] [--dry-run]';
+  '[--notifications-days=N] [--inactive-devices-days=N] [--dry-run]';
 
 const options = {
   outboxDays: undefined,
@@ -37,6 +38,7 @@ const options = {
   refreshTokens: false,
   authEventsDays: undefined,
   notificationsDays: undefined,
+  inactiveDevicesDays: undefined,
   dryRun: false,
 };
 
@@ -54,7 +56,8 @@ for (const arg of process.argv.slice(2)) {
     case 'outbox-days':
     case 'processed-days':
     case 'auth-events-days':
-    case 'notifications-days': {
+    case 'notifications-days':
+    case 'inactive-devices-days': {
       const days = Number(raw);
       if (!Number.isInteger(days) || days < 1) {
         fail(64, `--${name} needs a positive integer, got ${String(raw)}`);
@@ -63,6 +66,7 @@ for (const arg of process.argv.slice(2)) {
       if (name === 'processed-days') options.processedDays = days;
       if (name === 'auth-events-days') options.authEventsDays = days;
       if (name === 'notifications-days') options.notificationsDays = days;
+      if (name === 'inactive-devices-days') options.inactiveDevicesDays = days;
       break;
     }
     case 'idempotency':
@@ -85,7 +89,8 @@ if (
   !options.idempotency &&
   !options.refreshTokens &&
   options.authEventsDays === undefined &&
-  options.notificationsDays === undefined
+  options.notificationsDays === undefined &&
+  options.inactiveDevicesDays === undefined
 ) {
   fail(64, USAGE);
 }
@@ -184,6 +189,18 @@ async function main() {
           'notifications',
           "status IN ('SENT', 'FAILED') AND created_at < now() - ($1::int * interval '1 day')",
           [options.notificationsDays],
+        ),
+      );
+    }
+    if (options.inactiveDevicesDays !== undefined) {
+      // Disabled devices are dead tokens (or explicit opt-outs); they are
+      // pruned only after staying disabled and un-refreshed for the window,
+      // so a re-registration always gets a chance to re-enable the row first.
+      results.push(
+        await purge(
+          'devices',
+          "push_enabled = false AND updated_at < now() - ($1::int * interval '1 day')",
+          [options.inactiveDevicesDays],
         ),
       );
     }

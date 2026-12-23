@@ -28,6 +28,42 @@ export interface PushSender {
   send(message: PushMessage): Promise<PushSendResult>;
 }
 
+/**
+ * FCM errors that mean the registration token itself can never work again:
+ * the app was uninstalled, the token was rotated, or it was never valid for
+ * this Firebase project. Any other failure (network, quota, auth) leaves the
+ * device registered so a later delivery can succeed.
+ */
+const PERMANENT_TOKEN_ERROR_CODES = new Set([
+  'registration-token-not-registered',
+  'invalid-registration-token',
+]);
+
+export function isPermanentPushTokenError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string') {
+    const normalized = code.startsWith('messaging/')
+      ? code.slice('messaging/'.length)
+      : code;
+    if (PERMANENT_TOKEN_ERROR_CODES.has(normalized)) return true;
+  }
+  // Test doubles and wrapped errors sometimes carry only the Firebase code
+  // string as their message. Match the exact code tokens, never a token value.
+  const message = (error as { message?: unknown }).message;
+  if (typeof message === 'string') {
+    for (const permanent of PERMANENT_TOKEN_ERROR_CODES) {
+      if (
+        message.includes(`messaging/${permanent}`) ||
+        message.includes(permanent)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Used when Firebase is not configured: push is opt-in and best-effort. */
 export class DisabledPushSender implements PushSender {
   readonly enabled = false;
