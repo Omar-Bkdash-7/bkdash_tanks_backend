@@ -1,8 +1,10 @@
 # Failed backup
 
-bkdash databases are backed up on a schedule and dumped to a restore target. A
-backup run can fail for many reasons: missing credentials, disk full, wrong
-permissions, a database that is restoring/locked, or a backup script error.
+bkdash databases, RabbitMQ definitions and the item-image MinIO bucket are
+backed up on a schedule to restore targets (`docs/runbooks/backup-restore.md`
+names the CronJobs and restore drivers). A backup run can fail for many reasons:
+missing credentials, disk full, wrong permissions, a database that is
+restoring/locked, MinIO unreachable, or a backup script error.
 
 This runbook covers detecting a failed backup, diagnosing the cause, and
 recovering without losing the last good backup.
