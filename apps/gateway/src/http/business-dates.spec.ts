@@ -11,7 +11,7 @@ import {
 import {
   fuelListQuery,
   runsListQuery,
-} from '../production/production.controller.js';
+} from '../production/production.schemas.js';
 import { periodQuery } from '../production/production-reports.controller.js';
 
 const dates = [

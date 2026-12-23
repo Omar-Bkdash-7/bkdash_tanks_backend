@@ -53,4 +53,4 @@ There are two layers, and both use the same canonical request hash: SHA-256 of c
 
 ### testing
 
-- `libs/testing` holds Testcontainers helpers: `startPostgres`, `startRedis`, `startRabbitMq`. Integration tests run with `npm run test:int`; unit tests with `npm test`.
+- `libs/testing` holds Testcontainers helpers: `startPostgres`, `startRedis`, `startRabbitMq`, `startMailpit`, `startMinio`. Integration tests run with `npm run test:int`; unit tests with `npm test`. `startMinio` serves the item-image storage integration test and the gateway inventory-procurement e2e.

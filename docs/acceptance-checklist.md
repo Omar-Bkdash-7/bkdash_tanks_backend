@@ -4,8 +4,9 @@ This checklist is the operational complement to `scripts/acceptance.sh`. The
 script is the machine check; this file is the human judgment around it, and it
 records what has actually been done — not what should be done.
 
-**Last updated:** 2026-11-28, after the acceptance walk passed on kind
-(55 checks, exit 0) and was wired into CI as step 5/5 of `deploy-smoke.yml`.
+**Last updated:** 2026-12-23, contract counts refreshed. The acceptance evidence
+is still the 2026-11-28 walk on kind (55 checks, exit 0), wired into CI as
+step 5/5 of `deploy-smoke.yml`.
 
 Legend: `[x]` verified, with the evidence that verified it. `[ ]` **Open** — not
 done; the item says what evidence would close it and how to produce it. An open
@@ -129,6 +130,12 @@ GATEWAY_URL=http://localhost:8080/v1 AUTH_EMAIL=admin@bkdash.local \
       Record the date and the row checked.
 - [ ] **Open — restore recency.** No restore has happened yet, so there is
       nothing to call recent. This closes with the item above.
+- [ ] **Open — item images in MinIO have no backup.** The platform backups
+      cover the PostgreSQL databases and the RabbitMQ definitions only. The
+      MinIO data claim keeps item images across pod restarts, but there is no
+      snapshot, copy or restore path for them. *To close:* decide whether item
+      images need backup and add a copy/restore path, or record an explicit
+      risk acceptance.
 - [ ] **Open — the on-call person has followed the procedure.** The runbook is
       written but has not been walked by anyone other than its author.
 
@@ -180,11 +187,12 @@ Related runbook: `docs/runbooks/inventory-event-failed.md`.
 
 ## 7) Permission review
 
-- [x] **The public surface is exactly the auth routes.** Generated from the
-      gateway's own decorators: 5 of 141 operations carry no security scheme —
-      `POST /v1/auth/{register, otp/request, otp/verify, refresh, logout}` — and
-      every other operation requires the bearer scheme. This is checkable at any
-      time with the contract (`docs/openapi/openapi.json`).
+- [x] **The public surface is exactly the auth routes and `/v1/config`.**
+      Generated from the gateway's own decorators: 6 of 154 operations carry no
+      security scheme — `POST /v1/auth/{register, otp/request, otp/verify,
+      refresh, logout}` and `GET /v1/config` — and every other operation
+      requires the bearer scheme. This is checkable at any time with the
+      contract (`docs/openapi/openapi.json`).
 - [x] **Sensitive operations are behind permissions, not routes.** The
       acceptance walk runs as the seeded ADMIN and its token carries the explicit
       permission set (inventory/sales/procurement/production/hr/payroll/

@@ -67,3 +67,30 @@ export const outboxOldestUnpublishedSeconds = new Gauge({
   help: 'Age in seconds of the oldest unpublished outbox row (0 when empty).',
   registers: [METRICS_REGISTRY],
 });
+
+/**
+ * Item image storage operations that failed. `operation` is the S3 action
+ * (`put`, `sign`, `delete`); `reason` separates a deployment without MinIO
+ * configured (`not_configured`) from an unexpected object-store error
+ * (`error`). Error text is never a label (it can carry bucket/endpoint data
+ * and is unbounded).
+ */
+export const itemImageStorageFailuresTotal = new Counter({
+  name: 'bkdash_item_image_storage_failures_total',
+  help: 'Failed item image storage operations, by operation and reason.',
+  labelNames: ['operation', 'reason'] as const,
+  registers: [METRICS_REGISTRY],
+});
+
+/**
+ * Push sends that failed. `template` is the push template name and `reason`
+ * separates a permanently dead FCM token (`permanent_token`, the device is
+ * disabled) from any other provider failure (`provider_error`). Tokens and
+ * device ids are never labels.
+ */
+export const pushSendFailuresTotal = new Counter({
+  name: 'bkdash_push_send_failures_total',
+  help: 'Failed push sends, by template and reason.',
+  labelNames: ['template', 'reason'] as const,
+  registers: [METRICS_REGISTRY],
+});

@@ -17,7 +17,10 @@ import { AppModule } from '../src/app.module.js';
 import { loadGatewayAuthConfig } from '../src/auth/gateway-auth.config.js';
 import { loadGatewayRuntimeConfig } from '../src/gateway-runtime.config.js';
 import { configureGatewayApp } from '../src/gateway.setup.js';
-import { OtpRoute } from '../src/throttle/throttler.setup.js';
+import {
+  ImageUploadRoute,
+  OtpRoute,
+} from '../src/throttle/throttler.setup.js';
 
 /**
  * M1.8 verification over real HTTP + real shared Redis (docs/tasks/m1.md):
@@ -40,7 +43,7 @@ const KID = 'e2e-key-1';
 const ISSUER = 'bkdash-auth';
 const WINDOW_MS = 2_000;
 
-/** The throttle consumers: a general route and an @OtpRoute-marked one. */
+/** The throttle consumers: general, @OtpRoute and @ImageUploadRoute probes. */
 @Controller('throttle')
 class ThrottleProbeController {
   @Public()
@@ -53,6 +56,13 @@ class ThrottleProbeController {
   @OtpRoute()
   @Get('otp')
   otp(): Record<string, boolean> {
+    return { ok: true };
+  }
+
+  @Public()
+  @ImageUploadRoute()
+  @Get('image-upload')
+  imageUpload(): Record<string, boolean> {
     return { ok: true };
   }
 
@@ -73,13 +83,18 @@ const config: AppConfig = {
   pagination: { defaultLimit: 50, maxLimit: 200 },
 };
 
-/** The shared runtime: 5/IP + 2/user per 2s window, 1/OTP-route per 2s. */
+/**
+ * The shared runtime: 5/IP + 2/user per 2s window, 1/OTP-route per 2s,
+ * 1/image-upload-route per 2s.
+ */
 const runtimeEnv = {
   GATEWAY_RATE_LIMIT_IP: '5',
   GATEWAY_RATE_LIMIT_USER: '2',
   GATEWAY_RATE_LIMIT_WINDOW_SECONDS: '2',
   GATEWAY_RATE_LIMIT_OTP: '1',
   GATEWAY_RATE_LIMIT_OTP_WINDOW_SECONDS: '2',
+  GATEWAY_RATE_LIMIT_IMAGE_UPLOAD: '1',
+  GATEWAY_RATE_LIMIT_IMAGE_UPLOAD_WINDOW_SECONDS: '2',
 };
 
 const waitWindow = (): Promise<void> =>
@@ -227,6 +242,24 @@ describe('gateway rate limiting (e2e — two replicas, one shared Redis)', () =>
 
     // The general budget (limit 5, spent 2) still has headroom: the stricter
     // OTP damper did NOT take the whole API down for this IP.
+    await request(appA.getHttpServer()).get('/v1/throttle/general').expect(200);
+  });
+
+  it('the image-upload route trips the STRICTER limit while the general budget has headroom', async () => {
+    await waitWindow();
+
+    // One upload probe spends the image-upload budget entirely (limit 1) AND
+    // one general hit.
+    await request(appA.getHttpServer()).get('/v1/throttle/image-upload').expect(200);
+
+    const blocked = await request(appB.getHttpServer())
+      .get('/v1/throttle/image-upload')
+      .expect(429);
+    expect(blocked.body).toMatchObject({ code: 'TOO_MANY_REQUESTS' });
+    expect(Number(blocked.headers['retry-after-image-upload'])).toBeGreaterThan(0);
+
+    // The general budget (limit 5, spent 3) still has headroom: the upload
+    // damper did not take the whole API down for this IP.
     await request(appA.getHttpServer()).get('/v1/throttle/general').expect(200);
   });
 

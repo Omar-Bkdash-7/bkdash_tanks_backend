@@ -7,7 +7,7 @@ import {
   provisioningOf,
   requireCustomer,
   type CustomerState,
-} from './me.controller.js';
+} from './me.rules.js';
 
 /**
  * The `/me/*` state matrix (P0.5), executed rather than described.

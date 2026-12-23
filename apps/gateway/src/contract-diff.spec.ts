@@ -92,6 +92,68 @@ describe('scripts/contract-diff.mjs', () => {
     expect(await diff(base, head)).toBe(2);
   });
 
+  it('passes when an untyped response object gains its typed required fields', async () => {
+    const withItemSchema = (itemSchema: Record<string, unknown>) => ({
+      openapi: '3.0.0',
+      info: { title: 'contract-diff test', version: '1.0.0' },
+      paths: {
+        '/v1/items': {
+          get: {
+            operationId: 'ItemsController_list',
+            responses: {
+              '200': {
+                description: 'The page',
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      required: ['items'],
+                      properties: {
+                        items: { type: 'array', items: itemSchema },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const opaque = withItemSchema({ type: 'object' });
+    const typed = withItemSchema({
+      type: 'object',
+      required: ['itemId'],
+      properties: { itemId: { type: 'string' } },
+    });
+    expect(await diff(opaque, typed)).toBe(0);
+  });
+
+  it('fails when an untyped request body gains a required field', async () => {
+    const withBody = (schema: Record<string, unknown>) => ({
+      openapi: '3.0.0',
+      info: { title: 'contract-diff test', version: '1.0.0' },
+      paths: {
+        '/v1/orders': {
+          post: {
+            operationId: 'OrdersController_create',
+            requestBody: {
+              content: { 'application/json': { schema } },
+            },
+            responses: { '201': { description: 'created' } },
+          },
+        },
+      },
+    });
+    const opaque = withBody({ type: 'object' });
+    const typed = withBody({
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' } },
+    });
+    expect(await diff(opaque, typed)).toBe(2);
+  });
+
   it('fails when a required field becomes optional in the request body', async () => {
     const withBody = (required: string[] | undefined) => ({
       openapi: '3.0.0',

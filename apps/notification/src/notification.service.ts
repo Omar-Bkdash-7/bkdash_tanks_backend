@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { LOGGER } from '@bkdash/common';
+import { LOGGER, pushSendFailuresTotal } from '@bkdash/common';
 import type { Logger } from 'pino';
 import type { Prisma } from './generated/prisma/client.js';
 import { Mailer } from './mail/mailer.js';
@@ -12,6 +12,7 @@ import {
 import { PrismaService } from './prisma/prisma.service.js';
 import {
   DisabledPushSender,
+  isPermanentPushTokenError,
   PUSH_SENDER,
   type PushSender,
 } from './push/push-sender.js';
@@ -334,11 +335,50 @@ export class NotificationService {
           where: { id: notificationId },
           data: { status: 'FAILED', lastError: message },
         });
+        const permanentToken = isPermanentPushTokenError(error);
+        pushSendFailuresTotal.inc({
+          template,
+          reason: permanentToken ? 'permanent_token' : 'provider_error',
+        });
         this.logger.warn(
           { correlationId, template, attempts, deviceId: device.id, err: message },
           'notification.push_failed',
         );
+        if (permanentToken) {
+          await this.disableDeadDevice(device.id, correlationId);
+        }
       }
+    }
+  }
+
+  /**
+   * Turns a permanently dead token off without deleting the row: the token
+   * stays unique, re-registering the same token re-enables it if it ever
+   * becomes valid again, and the maintenance sweep prunes rows that stay
+   * disabled. A registry failure must not fail the best-effort delivery.
+   */
+  private async disableDeadDevice(
+    deviceId: string,
+    correlationId: string | undefined,
+  ): Promise<void> {
+    try {
+      await this.db.device.updateMany({
+        where: { id: deviceId },
+        data: { pushEnabled: false },
+      });
+      this.logger.info(
+        { correlationId, deviceId },
+        'notification.push_device_disabled',
+      );
+    } catch (error) {
+      this.logger.warn(
+        {
+          correlationId,
+          deviceId,
+          err: cap(error instanceof Error ? error.message : String(error)),
+        },
+        'notification.push_device_disable_failed',
+      );
     }
   }
 }

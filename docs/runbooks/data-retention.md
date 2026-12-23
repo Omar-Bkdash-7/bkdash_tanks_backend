@@ -19,14 +19,37 @@ service owns.
 | Expired idempotency keys | `idempotency_keys` | Deleted at `expires_at` (24 h TTL) | `maintenance-<service>` |
 | Expired refresh tokens | `refresh_tokens` (auth only) | Deleted at `expires_at` | `maintenance-auth` |
 | Security events | `auth_events` (auth only) | 90 days after `created_at` | `maintenance-auth` |
+| Notification delivery ledger | `notifications` (notification only) | 90 days after `created_at` for `SENT` and `FAILED` rows; `QUEUED`/`SUPPRESSED` rows are never pruned | `maintenance-notification` |
+| Disabled push devices | `devices` (notification only) | 30 days after `updated_at` while `push_enabled = false` (dead FCM tokens or explicit opt-outs); re-registering re-enables the row before the sweep | `maintenance-notification` |
+| Orphaned item images | private MinIO bucket `bkdash-item-images`, prefix `items/` | 24-hour grace window after upload; deleted only when no `items.image_key` references the object | `maintenance-inventory` |
 | Financial/audit documents | service tables, `audit_trail` | Not automatically pruned; kept for accounting and audit history | none |
 
 The retention indexes (`outbox_events_published_at_idx`,
 `processed_messages_processed_at_idx`, `idempotency_keys_expires_at_idx`,
-`auth_events_created_at_idx`) keep each batched delete index-backed instead of
-scanning the whole table. See ADR-072 (`docs/adr/072-m6-maintenance-jobs.md`)
-for the decision and the verification record
-(`docs/tasks/verification/m6.4-verification.md`).
+`auth_events_created_at_idx`, `notifications_status_created_at_idx`) keep each
+batched delete index-backed instead of scanning the whole table. See ADR-072
+(`docs/adr/072-m6-maintenance-jobs.md`) for the decision and the verification
+record (`docs/tasks/verification/m6.4-verification.md`). Notification rows still
+in `QUEUED` or `SUPPRESSED` are deliberately kept: a queued row is in flight and
+a suppressed row records an opt-out decision.
+
+Push devices are disabled automatically when Firebase reports a permanent token
+error (`messaging/registration-token-not-registered` or
+`messaging/invalid-registration-token`); transient errors leave the device
+enabled so a later notification can retry. The maintenance sweep only deletes
+rows that have stayed disabled for the whole 30-day window, which gives a
+re-registration (or an operator) time to re-enable the row.
+
+Item images are uploaded to the private MinIO bucket before an item references
+their key, and replacing or clearing an item's image deletes the old object on
+a best-effort basis. The inventory sweep catches the remaining orphans
+(cancelled uploads, failed attaches, or a delete that never reached MinIO): it
+lists `items/` under the bucket, ignores objects younger than the 24-hour grace
+window so an upload waiting to be attached is never removed, re-reads
+`items.image_key` for each delete batch immediately before deleting, and
+removes only unreferenced keys. `maintenance-inventory` is the only maintenance
+job with the MinIO credentials and network path; run it with `--dry-run` to see
+the candidate/referenced/deleted counts without touching the bucket.
 
 ## Backups and broker definitions
 

@@ -12,6 +12,13 @@
 # The auth database additionally drops expired `refresh_tokens` (a rotated or
 # revoked token past its lifetime can never be presented again) and
 # `auth_events` older than 90 days (the security trail's retention).
+# The notification database additionally drops SENT/FAILED `notifications`
+# ledger rows older than 90 days; QUEUED and SUPPRESSED rows are not touched.
+# It also drops `devices` rows left disabled for 30 days (dead FCM tokens).
+# The inventory database also sweeps orphaned item-image objects from the
+# private MinIO bucket: unreferenced keys under `items/` older than 24 hours,
+# left behind by a cancelled upload or a best-effort delete that did not reach
+# the object store. This is the only maintenance job that talks to MinIO.
 #
 # The script is `scripts/ops/maintenance.mjs` inside the service image, with the
 # service's own DATABASE_URL: a job deletes rows from the database it owns and
@@ -133,6 +140,8 @@ spec:
                 - --outbox-days=30
                 - --processed-days=14
                 - --idempotency
+                - --notifications-days=90
+                - --inactive-devices-days=30
               env:
                 - name: NOTIFICATION_DB_USER
                   valueFrom:
@@ -202,6 +211,7 @@ spec:
                 - --outbox-days=30
                 - --processed-days=14
                 - --idempotency
+                - --prune-item-images-hours=24
               env:
                 - name: INVENTORY_DB_USER
                   valueFrom:
@@ -220,6 +230,21 @@ spec:
                       key: INVENTORY_DB_NAME
                 - name: DATABASE_URL
                   value: "postgresql://$(INVENTORY_DB_USER):$(INVENTORY_DB_PASSWORD)@postgres:5432/$(INVENTORY_DB_NAME)"
+                # --- orphaned item-image sweep (bkdash-infra, private MinIO) ---
+                - name: MINIO_ENDPOINT
+                  value: "http://minio:9000"
+                - name: MINIO_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: bkdash-infra
+                      key: MINIO_ROOT_USER
+                - name: MINIO_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: bkdash-infra
+                      key: MINIO_ROOT_PASSWORD
+                - name: MINIO_BUCKET
+                  value: "bkdash-item-images"
               resources:
                 requests: { cpu: 25m, memory: 64Mi }
                 limits: { memory: 128Mi }

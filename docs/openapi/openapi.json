@@ -20418,44 +20418,234 @@
       },
       "ItemsController_list_response": {
         "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "sku": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "barcode": {
+                  "nullable": true,
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "nameEn": {
+                  "nullable": true,
+                  "type": "string",
+                  "maxLength": 160
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "RAW_MATERIAL",
+                    "CONSUMABLE",
+                    "FINISHED_GOOD",
+                    "TRADED_GOOD"
+                  ]
+                },
+                "unitCode": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10
+                },
+                "unitName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "allowNegative": {
+                  "type": "boolean"
+                },
+                "minStockLevel": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "groupCode": {
+                  "nullable": true,
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "categoryId": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "imageKey": {
+                  "nullable": true,
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "imageUrl": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uri"
+                },
+                "isActive": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "tankSpec": {
+                  "nullable": true,
+                  "type": "object",
+                  "properties": {
+                    "capacityLiters": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "VERTICAL_CYLINDER",
+                        "HORIZONTAL_CYLINDER",
+                        "RECTANGULAR",
+                        "CONICAL",
+                        "OTHER"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 30
+                    },
+                    "layers": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    },
+                    "heightMm": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "diameterMm": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "lengthMm": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "widthMm": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "weightKg": {
+                      "type": "string",
+                      "pattern": "^\\d{1,8}(\\.\\d{1,2})?$"
+                    },
+                    "warrantyMonths": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 600
+                    },
+                    "itemId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "capacityLiters",
+                    "shape",
+                    "color",
+                    "itemId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "itemId",
+                "sku",
+                "barcode",
+                "name",
+                "nameEn",
+                "type",
+                "unitCode",
+                "unitName",
+                "allowNegative",
+                "minStockLevel",
+                "groupCode",
+                "categoryId",
+                "isActive",
+                "version",
+                "tankSpec"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
         "required": [
           "items",
           "total",
           "limit",
           "offset"
         ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "total": {
-            "type": "integer",
-            "example": 1
-          },
-          "limit": {
-            "type": "integer",
-            "example": 20
-          },
-          "offset": {
-            "type": "integer",
-            "example": 0
-          }
-        },
+        "additionalProperties": false,
         "example": {
           "items": [
             {
               "itemId": "018f0000-0000-7cc2-9d3e-0000000000a1",
               "sku": "TANK-1000-L",
+              "barcode": null,
               "name": "Tank 1000 L",
+              "nameEn": "Tank 1000 L",
               "type": "FINISHED_GOOD",
               "unitCode": "PCS",
+              "unitName": "Piece",
+              "allowNegative": false,
+              "minStockLevel": "0",
+              "groupCode": "TANKS",
+              "categoryId": null,
               "imageKey": null,
               "imageUrl": null,
               "isActive": true,
-              "version": 1
+              "version": 1,
+              "tankSpec": {
+                "itemId": "018f0000-0000-7cc2-9d3e-0000000000a1",
+                "capacityLiters": 1000,
+                "shape": "VERTICAL_CYLINDER",
+                "color": "blue"
+              }
             }
           ],
           "total": 1,

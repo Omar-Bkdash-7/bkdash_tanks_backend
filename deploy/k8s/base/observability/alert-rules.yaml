@@ -3,7 +3,8 @@
 # The dashboards stay for diagnosis; these rules turn the same signals into
 # pages through Alertmanager. Thresholds are deliberately simple and visible:
 # a service that cannot be scraped for 2 minutes, a 5xx ratio above 5% for 5
-# minutes, an outbox row older than 5 minutes, or any dead-letter message.
+# minutes, an outbox row older than 5 minutes, any dead-letter message, or
+# repeated image-storage / push-send failures.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -64,3 +65,36 @@ data:
               description: >-
                 Queue {{ $labels.queue }} has held at least one message for 5
                 minutes. Follow docs/runbooks/dlq.md before replaying.
+
+      - name: bkdash-delivery
+        rules:
+          - alert: BkdashItemImageStorageFailures
+            expr: >-
+              sum by (service, operation, reason) (
+                increase(bkdash_item_image_storage_failures_total[10m])
+              ) > 0
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "bkdash {{ $labels.service }} item image {{ $labels.operation }} failures"
+              description: >-
+                Item image {{ $labels.operation }} failed in {{ $labels.service }}
+                ({{ $labels.reason }}). Check MinIO health and the inventory
+                MINIO_* configuration.
+
+          - alert: BkdashPushSendFailures
+            expr: >-
+              sum by (service, template, reason) (
+                increase(bkdash_push_send_failures_total[10m])
+              ) > 0
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "bkdash {{ $labels.service }} push failures for {{ $labels.template }}"
+              description: >-
+                Push sends for {{ $labels.template }} failed in
+                {{ $labels.service }} ({{ $labels.reason }}). A permanent_token
+                failure disables the dead device; provider_error usually means
+                Firebase credentials or availability.

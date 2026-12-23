@@ -1,5 +1,10 @@
 # Kubernetes (kind) — the platform
 
+![Kubernetes](https://img.shields.io/badge/Kubernetes-kind-326CE5?logo=kubernetes&logoColor=white)
+![Envoy Gateway](https://img.shields.io/badge/Envoy_Gateway-API-FF6B35?logo=envoyproxy&logoColor=white)
+![Prometheus](https://img.shields.io/badge/Prometheus-Metrics-E6522C?logo=prometheus&logoColor=white)
+![cert-manager](https://img.shields.io/badge/cert--manager-TLS-326CE5?logo=letsencrypt&logoColor=white)
+
 The local platform of docs/tasks/m1.md, reorganised into one base and two
 stage overlays by M6.1. Compose remains the fast loop for the services; kind is
 where the same pieces run as they will in a cluster.
@@ -30,6 +35,7 @@ Infrastructure (M1.11):
 | PostgreSQL 18 | StatefulSet, 2Gi claim, generated init ConfigMap | `postgres:5432` |
 | Redis 8 | StatefulSet, 1Gi claim, `appendonly` | `redis:6379` |
 | RabbitMQ 4.3 | StatefulSet, 1Gi claim, management on | `rabbitmq:5672`, `rabbitmq:15672` |
+| MinIO | StatefulSet, 1 replica, persisted item-image data claim, S3 API only (console not exposed) | `minio:9000` |
 | Mailpit v1.33.1 | Deployment, ephemeral inbox | `mailpit:1025`, `mailpit:8025` |
 
 Applications (M1.12.1, grown through M5.10):
@@ -69,22 +75,25 @@ NodePort pinned to node ports 80 and 8443 (see the Gateway API section below).
 Plain HTTP stays on `localhost:8080`; `https://bkdash.localtest.me:8443` is the
 TLS entry point, and the same name on 8080 redirects to it (M6.7).
 
-Only PostgreSQL, RabbitMQ and Redis keep data, in the cluster's own claims.
-Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which is what a
-development inbox should do.
+Only PostgreSQL, RabbitMQ, Redis and MinIO keep data, in the cluster's own
+claims. Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which is
+what a development inbox should do.
 
 The `postgres-backup` claim is separate from PostgreSQL's data claim: the daily
 dumps and the RabbitMQ definitions land there, seven of each (M6.5). Restoring
 is `scripts/ops/restore-database.sh`, documented in
 `docs/runbooks/backup-restore.md`. Redis is deliberately not backed up — OTPs
-and rate-limit counters are all it holds.
+and rate-limit counters are all it holds. The PostgreSQL dumps and the RabbitMQ
+definitions are the complete backup scope. MinIO item images are not backed up:
+the MinIO data claim keeps them across pod restarts, but it has no snapshot or
+copy path.
 
 ## Layout
 
     kind-config.yaml                   one node, host 8080 -> node 80 and host
                                        8443 -> node 8443, apiserver NodePort
                                        range widened to include 80
-    base/                              stage-neutral: namespace, the four
+    base/                              stage-neutral: namespace, the five
                                        infrastructure pieces, the Gateway API
                                        resources, the schema Jobs and one folder
                                        per service
@@ -107,6 +116,8 @@ and rate-limit counters are all it holds.
                                        claim and the daily dump CronJob (M6.5)
       rabbitmq/                        StatefulSet, Service, the definitions
                                        export CronJob to that claim (M6.5)
+      minio/                           StatefulSet, Service for the private
+                                       item-image object store (S3 API on 9000)
     overlays/dev/                      the local stage: `:local` image tags,
                                        two gateway replicas, the stage label and
                                        the three development Secrets
@@ -219,7 +230,7 @@ and ships the chart's CRDs, so the manifest tree below needs no extra CRD step.
 `EG_VERSION=…` overrides the pin; moving it is a deliberate `helm upgrade`, not
 a side effect of re-running.
 
-Seven objects in `base/gateway-api/`, all named `bkdash` unless the role says
+The objects in `base/gateway-api/` are named `bkdash` unless the role says
 otherwise:
 
 - **GatewayClass `bkdash`** — cluster-scoped, `controllerName`

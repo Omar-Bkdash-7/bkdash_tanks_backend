@@ -42,6 +42,7 @@ import { DOMAIN_RPC } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
+import { checkedAgainstMessage } from '../http/message-schema.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 
 /**
@@ -73,17 +74,7 @@ const listQuerySchema = z
     cursor: z.string().min(1).optional(),
   })
   .strict()
-  .superRefine((query, context) => {
-    const verdict = financeTransfersListMessageSchema.safeParse(query);
-    if (verdict.success) return;
-    for (const issue of verdict.error.issues) {
-      context.addIssue({
-        code: 'custom',
-        message: issue.message,
-        path: issue.path,
-      });
-    }
-  });
+  .superRefine(checkedAgainstMessage(financeTransfersListMessageSchema));
 type ListQuery = z.infer<typeof listQuerySchema>;
 
 @ApiTags('finance')

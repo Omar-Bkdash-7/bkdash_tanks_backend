@@ -13,6 +13,11 @@
  *     became required;
  *   - an object turned into a primitive (or the other way around).
  *
+ * A response object the base contract left opaque (`{ type: 'object' }`) may
+ * gain its real properties, including required ones: the service already
+ * returned them and the previous contract promised nothing about them. A
+ * request body that was opaque still fails when it gains a required field.
+ *
  * Usage:
  *   node scripts/contract-diff.mjs                  # HEAD file vs BASE_SHA
  *   node scripts/contract-diff.mjs --base a.json --head b.json
@@ -112,7 +117,15 @@ function isOpenObject(schema) {
  * Property-level drift between two schemas. `where` names the location for
  * the report; `depth` bounds recursion through self-referencing schemas.
  */
-function schemaDrift(baseRaw, headRaw, resolveBase, resolveHead, where, depth = 0) {
+function schemaDrift(
+  baseRaw,
+  headRaw,
+  resolveBase,
+  resolveHead,
+  where,
+  depth = 0,
+  direction = 'request',
+) {
   const out = [];
   if (depth > 12) return out;
 
@@ -157,6 +170,7 @@ function schemaDrift(baseRaw, headRaw, resolveBase, resolveHead, where, depth = 
         resolveHead,
         `${where}[]`,
         depth + 1,
+        direction,
       ),
     );
     return out;
@@ -187,12 +201,20 @@ function schemaDrift(baseRaw, headRaw, resolveBase, resolveHead, where, depth = 
         resolveHead,
         `${where}.${name}`,
         depth + 1,
+        direction,
       ),
     );
   }
 
+  // A response object the base contract left opaque gains its real shape.
+  // The runtime body already had these fields; nothing previously promised
+  // became mandatory. Request bodies keep the strict rule below.
+  const baseWasOpaque =
+    Object.keys(baseProps).length === 0 && base.required === undefined;
+  const mayGainRequiredFields = direction === 'response' && baseWasOpaque;
+
   for (const name of Object.keys(headProps)) {
-    if (!(name in baseProps) && headRequired.has(name)) {
+    if (!(name in baseProps) && headRequired.has(name) && !mayGainRequiredFields) {
       out.push(`${where}.${name}: new required property added`);
     }
   }
@@ -285,6 +307,8 @@ function compareOperations(baseDoc, headDoc, path, method) {
           resolveBase,
           resolveHead,
           `${operation} response ${status}`,
+          0,
+          'response',
         ),
       );
     }

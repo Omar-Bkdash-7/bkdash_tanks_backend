@@ -3,6 +3,8 @@ import { SetMetadata } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 import {
   GatewayThrottlerGuard,
+  IMAGE_UPLOAD_ROUTE_KEY,
+  ImageUploadRoute,
   OTP_ROUTE_KEY,
   OtpRoute,
   buildThrottlerOptions,
@@ -26,6 +28,8 @@ const rateLimit: GatewayRateLimitConfig = {
   windowSeconds: 60,
   otpLimit: 10,
   otpWindowSeconds: 120,
+  imageUploadLimit: 4,
+  imageUploadWindowSeconds: 300,
 };
 
 const storage = {} as ThrottlerStorage;
@@ -36,6 +40,7 @@ function contextOf(options: {
   authSub?: string;
   ip?: string;
   otpRoute?: boolean;
+  imageUploadRoute?: boolean;
 }): ExecutionContext {
   const request = {
     path: '/v1/somewhere',
@@ -46,6 +51,9 @@ function contextOf(options: {
   if (options.otpRoute) {
     // Exactly what the @OtpRoute decorator does to a route handler.
     SetMetadata(OTP_ROUTE_KEY, true)(handler as never);
+  }
+  if (options.imageUploadRoute) {
+    SetMetadata(IMAGE_UPLOAD_ROUTE_KEY, true)(handler as never);
   }
   const clazz = vi.fn();
   return {
@@ -64,10 +72,15 @@ describe('buildThrottlerOptions (M1.8)', () => {
     storage,
   }) as Exclude<ThrottlerModuleOptions, ThrottlerOptions[]>;
 
-  it('defines exactly two throttlers: the general one and the stricter OTP one', () => {
-    expect(options.throttlers.map((t) => t.name)).toEqual(['default', 'otp']);
+  it('defines three throttlers: the general one and the two stricter route-gated ones', () => {
+    expect(options.throttlers.map((t) => t.name)).toEqual([
+      'default',
+      'otp',
+      'image-upload',
+    ]);
     expect(options.throttlers[0]?.ttl).toBe(60_000);
     expect(options.throttlers[1]?.ttl).toBe(120_000);
+    expect(options.throttlers[2]?.ttl).toBe(300_000);
   });
 
   it('the general limit is per USER for authenticated requests and per IP for anonymous ones', async () => {
@@ -84,6 +97,15 @@ describe('buildThrottlerOptions (M1.8)', () => {
 
     expect(skipIf(contextOf({ otpRoute: true }))).toBe(false);
     expect(skipIf(contextOf({}))).toBe(true);
+  });
+
+  it('the image-upload throttler applies ONLY where @ImageUploadRoute marks the route', async () => {
+    const imageUploadThrottler = options.throttlers[2]!;
+    const skipIf = imageUploadThrottler.skipIf!;
+
+    expect(skipIf(contextOf({ imageUploadRoute: true }))).toBe(false);
+    expect(skipIf(contextOf({}))).toBe(true);
+    expect(imageUploadThrottler.limit).toBe(4);
   });
 
   it('the tracker is the user when the JWT guard ran, the IP otherwise', async () => {
@@ -128,6 +150,12 @@ describe('buildThrottlerOptions (M1.8)', () => {
     expect(options.generateKey!(contextOf({}), userTracker, 'default')).toBe(
       `rl:general-user:${SUB}`,
     );
+    expect(options.generateKey!(contextOf({}), userTracker, 'image-upload')).toBe(
+      `rl:image-upload-user:${SUB}`,
+    );
+    expect(options.generateKey!(contextOf({}), tracker, 'image-upload')).toBe(
+      'rl:image-upload-ip:203.0.113.7',
+    );
   });
 
   it('the 429 message is client-facing (the envelope renders code TOO_MANY_REQUESTS)', () => {
@@ -145,6 +173,20 @@ describe('@OtpRoute marker', () => {
     }
     const metadata = Reflect.getMetadata(
       OTP_ROUTE_KEY,
+      Probe.prototype.handler,
+    );
+    expect(metadata).toBe(true);
+  });
+});
+
+describe('@ImageUploadRoute marker', () => {
+  it('sets the metadata the image-upload throttler gates on', () => {
+    class Probe {
+      @ImageUploadRoute()
+      handler(): void {}
+    }
+    const metadata = Reflect.getMetadata(
+      IMAGE_UPLOAD_ROUTE_KEY,
       Probe.prototype.handler,
     );
     expect(metadata).toBe(true);

@@ -8,17 +8,14 @@ import { SignJWT } from 'jose';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  ALL_PERMISSIONS,
-  AllExceptionsFilter,
-  createLogger,
-  type AppConfig,
-} from '@bkdash/common';
+import { ALL_PERMISSIONS, AllExceptionsFilter, createLogger, type AppConfig } from '@bkdash/common';
 import { configureMoney } from '@bkdash/money';
 import {
+  startMinio,
   startPostgres,
   startRabbitMq,
   startRedis,
+  type StartedMinio,
   type StartedPostgres,
   type StartedRabbitMq,
   type StartedRedis,
@@ -67,6 +64,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
   let procurementDb: StartedPostgres;
   let rabbit: StartedRabbitMq;
   let redis: StartedRedis;
+  let minio: StartedMinio;
   let inventoryApp: INestApplication;
   let procurementApp: INestApplication;
   let gateway: INestApplication<App>;
@@ -101,19 +99,13 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .sign(signingKey);
 
   function migrate(app: 'inventory' | 'procurement', url: string): void {
-    const result = spawnSync(
-      process.execPath,
-      ['scripts/prisma-loop.mjs', 'migrate-deploy', app],
-      {
-        cwd: repoRoot,
-        env: { ...process.env, [`${app.toUpperCase()}_DATABASE_URL`]: url },
-        encoding: 'utf8',
-      },
-    );
+    const result = spawnSync(process.execPath, ['scripts/prisma-loop.mjs', 'migrate-deploy', app], {
+      cwd: repoRoot,
+      env: { ...process.env, [`${app.toUpperCase()}_DATABASE_URL`]: url },
+      encoding: 'utf8',
+    });
     if (result.status !== 0) {
-      throw new Error(
-        `prisma-loop ${app} failed:\n${result.stdout}\n${result.stderr}`,
-      );
+      throw new Error(`prisma-loop ${app} failed:\n${result.stdout}\n${result.stderr}`);
     }
   }
 
@@ -147,10 +139,26 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     procurementDb = await startPostgres();
     rabbit = await startRabbitMq();
     redis = await startRedis();
+    minio = await startMinio();
     migrate('inventory', inventoryDb.url);
     migrate('procurement', procurementDb.url);
 
     const logger = createLogger({ level: 'silent' });
+
+    // The inventory runner builds its image storage from the environment when
+    // its RPC session opens during app init, so point it at the real MinIO
+    // container for this boot and restore the environment afterwards.
+    const minioEnv = {
+      MINIO_ENDPOINT: minio.endpoint,
+      MINIO_PUBLIC_ENDPOINT: minio.endpoint,
+      MINIO_ACCESS_KEY: minio.accessKey,
+      MINIO_SECRET_KEY: minio.secretKey,
+      MINIO_BUCKET: 'bkdash-item-images',
+    };
+    const previousMinioEnv = Object.fromEntries(
+      Object.keys(minioEnv).map((name) => [name, process.env[name]]),
+    );
+    Object.assign(process.env, minioEnv);
     inventoryApp = (
       await Test.createTestingModule({
         imports: [
@@ -164,6 +172,13 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       }).compile()
     ).createNestApplication();
     await inventoryApp.init();
+    for (const [name, previous] of Object.entries(previousMinioEnv)) {
+      if (previous === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = previous;
+      }
+    }
 
     // The catalogue needs its units before an item can name one (the seed's
     // concern; the e2e inserts the one it uses).
@@ -189,13 +204,9 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
-    signingKey = createPrivateKey(
-      privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    );
+    signingKey = createPrivateKey(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
     const auth = loadGatewayAuthConfig({
-      GATEWAY_JWT_PUBLIC_KEY: publicKey
-        .export({ type: 'spki', format: 'pem' })
-        .toString(),
+      GATEWAY_JWT_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
       GATEWAY_JWT_KID: KID,
       GATEWAY_JWT_ISSUER: ISSUER,
     });
@@ -242,6 +253,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     await gateway?.close().catch(() => undefined);
     await procurementApp?.close().catch(() => undefined);
     await inventoryApp?.close().catch(() => undefined);
+    await minio?.stop();
     await redis?.stop();
     await rabbit?.stop();
     await procurementDb?.stop();
@@ -293,18 +305,28 @@ describe('gateway inventory and procurement routes (e2e)', () => {
   });
 
   it('exposes item image fields and maps upload refusals', async () => {
-    // Storage is not configured in this boot: a valid image is refused with
-    // service_unavailable (503), while bad bytes are invalid_body (422).
-    const validPng = Buffer.from(
+    // This boot points at the real MinIO container: a valid image is stored
+    // (201) and served only through its signed link, while bad bytes are
+    // invalid_body (422).
+    const validPngBytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
       'base64',
-    ).toString('base64');
-    const unavailable = await http()
+    );
+    const uploaded = await http()
       .post('/v1/items/images')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ contentType: 'image/png', dataBase64: validPng });
-    expect(unavailable.status).toBe(503);
-    expect(unavailable.body.code).toBe('service_unavailable');
+      .send({
+        contentType: 'image/png',
+        dataBase64: validPngBytes.toString('base64'),
+      })
+      .expect(201);
+    expect(uploaded.body.imageKey).toMatch(/^items\/.+\.png$/);
+    const signedUrl = new URL(uploaded.body.imageUrl as string);
+    expect(signedUrl.origin).toBe(minio.endpoint);
+    expect(signedUrl.searchParams.get('X-Amz-Signature')).not.toBeNull();
+    const download = await fetch(uploaded.body.imageUrl as string);
+    expect(download.status).toBe(200);
+    expect(Buffer.from(await download.arrayBuffer()).equals(validPngBytes)).toBe(true);
 
     const invalid = await http()
       .post('/v1/items/images')
@@ -322,18 +344,18 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .send({ imageKey: 'items/e2e.png' })
       .expect(200);
-    expect(attached.body.item).toMatchObject({
-      imageKey: 'items/e2e.png',
-      imageUrl: null,
-    });
+    expect(attached.body.item).toMatchObject({ imageKey: 'items/e2e.png' });
+    const attachedUrl = new URL(attached.body.item.imageUrl as string);
+    expect(attachedUrl.origin).toBe(minio.endpoint);
+    expect(attachedUrl.pathname).toBe('/bkdash-item-images/items/e2e.png');
     const listed = await http()
       .get('/v1/items?search=E2E-RAW')
       .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
-    expect(listed.body.items[0]).toMatchObject({
-      imageKey: 'items/e2e.png',
-      imageUrl: null,
-    });
+    expect(listed.body.items[0]).toMatchObject({ imageKey: 'items/e2e.png' });
+    expect(new URL(listed.body.items[0].imageUrl as string).pathname).toBe(
+      '/bkdash-item-images/items/e2e.png',
+    );
 
     const cleared = await http()
       .patch(`/v1/items/${state.itemId}`)
@@ -426,9 +448,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
         .expect(200);
       if (invoices.body.invoice.inventoryStatus === 'APPLIED') break;
       if (Date.now() > deadline) {
-        throw new Error(
-          `invoice stayed ${invoices.body.invoice.inventoryStatus as string}`,
-        );
+        throw new Error(`invoice stayed ${invoices.body.invoice.inventoryStatus as string}`);
       }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }

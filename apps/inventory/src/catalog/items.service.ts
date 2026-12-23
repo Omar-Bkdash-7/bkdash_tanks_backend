@@ -21,11 +21,13 @@ import {
   type ItemsListResponse,
   type TankSpecFields,
 } from '@bkdash/contracts';
+import { itemImageStorageFailuresTotal } from '@bkdash/common';
 import type { RpcHandlerContext } from '@bkdash/messaging';
 import { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
   DisabledItemImageStorage,
+  ItemImageStorageUnavailableError,
   type ItemImageStorage,
 } from './item-image.storage.js';
 
@@ -230,12 +232,27 @@ export class ItemsService {
     this.storage = options.storage ?? new DisabledItemImageStorage();
   }
 
+  /** Records a storage failure without putting error text or keys in labels. */
+  private recordImageStorageFailure(
+    operation: 'put' | 'sign' | 'delete',
+    error: unknown,
+  ): void {
+    itemImageStorageFailuresTotal.inc({
+      operation,
+      reason:
+        error instanceof ItemImageStorageUnavailableError
+          ? 'not_configured'
+          : 'error',
+    });
+  }
+
   /** Signs an image key (or null); a signing failure never breaks a read. */
   private async imageUrlOf(imageKey: string | null): Promise<string | null> {
     if (imageKey === null) return null;
     try {
       return await this.storage.signedUrl(imageKey);
-    } catch {
+    } catch (error) {
+      this.recordImageStorageFailure('sign', error);
       return null;
     }
   }
@@ -248,9 +265,10 @@ export class ItemsService {
     if (imageKey === null) return;
     try {
       await this.storage.remove(imageKey);
-    } catch {
+    } catch (error) {
       // The item row already points at the new image (or none); a leftover
       // object is invisible to every client and must not fail the write.
+      this.recordImageStorageFailure('delete', error);
     }
   }
 
@@ -695,7 +713,8 @@ export class ItemsService {
     const key = `items/${newEventId()}.${IMAGE_EXTENSIONS[message.contentType]}`;
     try {
       await this.storage.put(key, body, message.contentType);
-    } catch {
+    } catch (error) {
+      this.recordImageStorageFailure('put', error);
       return { ok: false, reason: 'service_unavailable' };
     }
     const imageUrl = await this.imageUrlOf(key);

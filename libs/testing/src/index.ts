@@ -21,3 +21,9 @@ export {
   startMailpit,
   type StartedMailpit,
 } from './mailpit.js';
+export {
+  DEFAULT_MINIO_IMAGE,
+  startMinio,
+  type StartedMinio,
+  type StartMinioOptions,
+} from './minio.js';

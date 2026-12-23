@@ -57,12 +57,10 @@ import { InvoicesController } from './sales/invoices.controller.js';
 import { SalesPaymentsController } from './sales/payments.controller.js';
 import { ReturnsController } from './sales/returns.controller.js';
 import { MeController } from './sales/me.controller.js';
-import {
-  BomsController,
-  EquipmentController,
-  FuelUsageController,
-  ProductionRunsController,
-} from './production/production.controller.js';
+import { BomsController } from './production/boms.controller.js';
+import { EquipmentController } from './production/equipment.controller.js';
+import { FuelUsageController } from './production/fuel-usage.controller.js';
+import { ProductionRunsController } from './production/production-runs.controller.js';
 import { ProductionReportsController } from './production/production-reports.controller.js';
 import {
   GatewayThrottlerGuard,

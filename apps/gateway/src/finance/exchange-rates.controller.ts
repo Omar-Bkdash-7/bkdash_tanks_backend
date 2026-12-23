@@ -46,6 +46,7 @@ import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import type { ExchangeRateCache } from './exchange-rates.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
+import { checkedAgainstMessage } from '../http/message-schema.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
 
@@ -105,17 +106,7 @@ const historyQuerySchema = z
     cursor: z.string().min(1).optional(),
   })
   .strict()
-  .superRefine((query, context) => {
-    const verdict = financeExchangeRatesHistoryMessageSchema.safeParse(query);
-    if (verdict.success) return;
-    for (const issue of verdict.error.issues) {
-      context.addIssue({
-        code: 'custom',
-        message: issue.message,
-        path: issue.path,
-      });
-    }
-  });
+  .superRefine(checkedAgainstMessage(financeExchangeRatesHistoryMessageSchema));
 
 const RATE_EXAMPLE = {
   currency: 'USD',

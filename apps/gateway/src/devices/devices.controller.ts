@@ -7,7 +7,6 @@ import {
   Inject,
   Param,
   Post,
-  UnauthorizedException,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -36,6 +35,7 @@ import {
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { DOMAIN_RPC } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
+import { actorOf } from '../identity/identity.request-context.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
 
@@ -79,17 +79,11 @@ export class DevicesController {
     body: RegisterDeviceBody,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<DeviceResponse> {
-    if (claims === undefined) {
-      throw new UnauthorizedException({
-        code: 'missing_token',
-        message: 'Missing bearer token',
-      });
-    }
     const response = await this.rpc.call<NotificationDeviceRegisterResponse>({
       queue: NOTIFICATION_DEVICE_REGISTER_RPC,
       request: notificationDeviceRegisterMessageSchema,
       payload: {
-        userId: claims.sub,
+        userId: actorOf(claims).userId,
         token: body.token,
         platform: body.platform,
         ...(body.locale === undefined ? {} : { locale: body.locale }),
@@ -125,16 +119,10 @@ export class DevicesController {
     @Param('id', new ZodValidationPipe(deviceIdSchema)) id: string,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ removed: boolean }> {
-    if (claims === undefined) {
-      throw new UnauthorizedException({
-        code: 'missing_token',
-        message: 'Missing bearer token',
-      });
-    }
     const response = await this.rpc.call<NotificationDeviceRemoveResponse>({
       queue: NOTIFICATION_DEVICE_REMOVE_RPC,
       request: notificationDeviceRemoveMessageSchema,
-      payload: { userId: claims.sub, deviceId: id },
+      payload: { userId: actorOf(claims).userId, deviceId: id },
       response: notificationDeviceRemoveResponseSchema,
     });
     return { removed: response.removed };
