@@ -31,6 +31,7 @@ Infrastructure (M1.11):
 | Redis 8 | StatefulSet, 1Gi claim, `appendonly` | `redis:6379` |
 | RabbitMQ 4.3 | StatefulSet, 1Gi claim, management on | `rabbitmq:5672`, `rabbitmq:15672` |
 | Mailpit v1.33.1 | Deployment, ephemeral inbox | `mailpit:1025`, `mailpit:8025` |
+| MinIO | StatefulSet, 1 replica, persisted item-image data claim, S3 API only (console not exposed) | `minio:9000` |
 
 Applications (M1.12.1, grown through M5.10):
 
@@ -69,22 +70,23 @@ NodePort pinned to node ports 80 and 8443 (see the Gateway API section below).
 Plain HTTP stays on `localhost:8080`; `https://bkdash.localtest.me:8443` is the
 TLS entry point, and the same name on 8080 redirects to it (M6.7).
 
-Only PostgreSQL, RabbitMQ and Redis keep data, in the cluster's own claims.
-Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which is what a
-development inbox should do.
+Only PostgreSQL, RabbitMQ, Redis and MinIO keep data, in the cluster's own
+claims. Mailpit's inbox is an `emptyDir`: a restarted pod starts empty, which
+is what a development inbox should do.
 
 The `postgres-backup` claim is separate from PostgreSQL's data claim: the daily
 dumps and the RabbitMQ definitions land there, seven of each (M6.5). Restoring
 is `scripts/ops/restore-database.sh`, documented in
 `docs/runbooks/backup-restore.md`. Redis is deliberately not backed up — OTPs
-and rate-limit counters are all it holds.
+and rate-limit counters are all it holds. MinIO item images are not backed up
+either: the MinIO data claim has no snapshot or copy.
 
 ## Layout
 
     kind-config.yaml                   one node, host 8080 -> node 80 and host
                                        8443 -> node 8443, apiserver NodePort
                                        range widened to include 80
-    base/                              stage-neutral: namespace, the four
+    base/                              stage-neutral: namespace, the five
                                        infrastructure pieces, the Gateway API
                                        resources, the schema Jobs and one folder
                                        per service
@@ -107,6 +109,8 @@ and rate-limit counters are all it holds.
                                        claim and the daily dump CronJob (M6.5)
       rabbitmq/                        StatefulSet, Service, the definitions
                                        export CronJob to that claim (M6.5)
+      minio/                           StatefulSet, Service for the private
+                                       item-image object store (S3 API on 9000)
     overlays/dev/                      the local stage: `:local` image tags,
                                        two gateway replicas, the stage label and
                                        the three development Secrets

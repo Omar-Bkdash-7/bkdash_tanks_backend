@@ -843,13 +843,13 @@ A model takes its name from the `@bkdash/contracts` export it came from:
 response — the order snapshot inside `OrderGetResponse`, the line inside the
 snapshot — is replaced by a `$ref` to the same export's component, so the
 client gets ONE `OrderSnapshot` instead of a copy per response that embeds it.
-What keeps a per-operation name (`<operationId>_request`/`_response`, 49 of
-303 today) is a schema a controller defines locally, not a contract export:
+What keeps a per-operation name (`<operationId>_request`/`_response`, 52 of
+156 today) is a schema a controller defines locally, not a contract export:
 `ConfigController_get_response` is the gateway's own composition.
 
 The gates are in `apps/gateway/test/openapi.generate.e2e-spec.ts`: a document
 with one inline body, or one `$ref` to a missing component, fails generation.
-Today: **303** components, **0** inline bodies, **0** dangling refs.
+Today: **156** components, **0** inline bodies, **0** dangling refs.
 
 The `Contract check` job enforces this automatically for the fields it can
 detect statically (see `.github/workflows/contract-check.yml` and
@@ -987,11 +987,19 @@ npm run openapi:check      # regenerate, then fail if the file changed
   schema it validates the service reply with. The request model is therefore
   exactly what the pipe parses (including `.omit({ actor: true })` masks and
   `.partial()` update bodies), and the response model is the reply schema minus
-  the `ok` discriminant. At the time of writing: **144 operations, 144 response
-  models, 65 request bodies** — every route that takes one.
+  the `ok` discriminant. At the time of writing: **154 operations, 154 response
+  models, 67 documented request bodies**.
+- The request-body scanner resolves a contract export or a module-level `const`
+  declared in the controller file that uses it. A body schema kept in a shared
+  schema file is not discovered and the operation loses its documented request
+  body, so keep body schemas in their controller; query schemas can stay in a
+  shared file.
 - A body declared locally as `z.object({...})` has no contract export to
   derive; attach `@ApiBody({ schema: zodBodySchema(<that schema>) })` and the
-  model is exact.
+  model is exact. An inline `z.object({...})` passed straight to the pipe is
+  not discovered either; the five existing routes with that shape keep their
+  historical contract (no documented request body) and must not be changed
+  without a contract review.
 - A handler that reshapes the reply (renames or drops fields, joins another
   service) is *not* `schema minus ok`; attach
   `@ApiResponse({ status, schema: zodBodySchema(<composed schema>) })`. The

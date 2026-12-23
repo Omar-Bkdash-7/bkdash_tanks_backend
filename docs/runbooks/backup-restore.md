@@ -2,7 +2,8 @@
 
 M6.5. The cluster keeps seven daily copies of every database and of the RabbitMQ
 definitions on the `postgres-backup` claim. This runbook covers checking them,
-taking one by hand, and restoring.
+taking one by hand, and restoring. Item images in MinIO are not in this backup
+scope (see "MinIO item images" below).
 
 ## What exists
 
@@ -137,6 +138,15 @@ Intentionally not persisted: OTP handoffs, rate-limit windows and short-lived
 caches. A restore never includes Redis, and losing it costs at most one new OTP
 per user in flight. `appendonly` is on for the dev stack only so a restart does
 not clear the counters mid-walk.
+
+## MinIO item images
+
+Item images live in the private MinIO bucket `bkdash-item-images` on MinIO's
+own data claim. That claim survives pod restarts, but neither the nightly
+backup nor any other procedure copies it elsewhere. There is no snapshot,
+restore script or CronJob for item images: a lost MinIO claim loses the image
+objects while the item rows keep their `image_key`. The PostgreSQL dumps and
+the RabbitMQ definitions are the complete backup scope.
 
 ## Troubleshooting
 

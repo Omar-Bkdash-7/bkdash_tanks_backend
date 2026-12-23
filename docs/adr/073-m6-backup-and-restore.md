@@ -83,3 +83,10 @@ one only as a command in its README.
   ReadWriteOnce volume never has two writers.
 - `kubectl create job --from=cronjob/postgres-backup` is the manual path the
   runbook documents; it is the same path M6.4 verification uses.
+
+## Note (2026-12-23)
+
+Item images in MinIO are not part of this backup. MinIO has its own StatefulSet
+data claim, but no snapshot, copy or restore path; a temporary image-backup
+implementation was reverted, so only the PostgreSQL dumps and RabbitMQ
+definitions are backed up. See `docs/runbooks/backup-restore.md`.
