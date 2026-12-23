@@ -23,9 +23,21 @@ Alertmanager, which POSTs them to a webhook.
 | `BkdashHigh5xxRatio` | service 5xx ratio > 5% | 5m | critical |
 | `BkdashOutboxLag` | oldest unpublished outbox row > 300 s | 5m | critical |
 | `BkdashDlqNotEmpty` | any `*.dlq` queue has messages | 5m | warning |
+| `BkdashItemImageStorageFailures` | any image put/sign/delete failure in the last 10m | 2m | warning |
+| `BkdashPushSendFailures` | any push provider failure in the last 10m | 2m | warning |
 
 The DLQ alert links to `docs/runbooks/dlq.md`: do not replay until the cause is
 understood.
+
+The delivery alerts come from two counters in the shared registry
+(`bkdash_item_image_storage_failures_total` and
+`bkdash_push_send_failures_total`). A `not_configured` image failure means the
+inventory pod is missing `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` /
+`MINIO_SECRET_KEY`; an `error` failure points at MinIO availability or
+credentials. A `permanent_token` push failure is expected for uninstalled apps
+and disables that device row; a rising `provider_error` rate points at Firebase
+credentials or availability. Both alerts are warnings because the user-facing
+request or email still succeeds without the image or push.
 
 ## Configure the webhook
 

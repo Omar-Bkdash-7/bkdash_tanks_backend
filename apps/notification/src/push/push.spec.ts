@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pushSendFailuresTotal } from '@bkdash/common';
 import type { Logger } from 'pino';
 import { NotificationService } from '../notification.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -191,6 +192,16 @@ function makeSender(overrides: Partial<PushSender> = {}): PushSender & {
 
 const mailer = {} as never;
 
+async function pushFailures(template: string, reason: string): Promise<number> {
+  const metric = await pushSendFailuresTotal.get();
+  return metric.values
+    .filter(
+      (value) =>
+        value.labels.template === template && value.labels.reason === reason,
+    )
+    .reduce((sum, value) => sum + value.value, 0);
+}
+
 describe('NotificationService push (P0.7, fake provider)', () => {
   it('sends only to enabled devices and records a PUSH ledger row without the token', async () => {
     const { db, rows } = makeDb([
@@ -352,6 +363,10 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     };
     const logger = makeLogger();
     const service = new NotificationService(db, mailer, logger, sender);
+    const failuresBefore = await pushFailures(
+      'CUSTOMER_APPROVED',
+      'permanent_token',
+    );
 
     await service.deliverPush({
       template: 'CUSTOMER_APPROVED',
@@ -364,6 +379,9 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     expect(statuses).toEqual(['FAILED', 'SENT']);
     const failed = [...rows.values()].find((row) => row.status === 'FAILED');
     expect(failed?.lastError).toContain('not-registered');
+    expect(
+      await pushFailures('CUSTOMER_APPROVED', 'permanent_token'),
+    ).toBe(failuresBefore + 1);
     expect(deviceUpdates).toEqual([
       { where: { id: DEVICE_A }, data: { pushEnabled: false } },
     ]);
@@ -432,6 +450,10 @@ describe('NotificationService push (P0.7, fake provider)', () => {
       },
     };
     const service = new NotificationService(db, mailer, makeLogger(), sender);
+    const failuresBefore = await pushFailures(
+      'CUSTOMER_APPROVED',
+      'provider_error',
+    );
 
     await service.deliverPush({
       template: 'CUSTOMER_APPROVED',
@@ -440,6 +462,9 @@ describe('NotificationService push (P0.7, fake provider)', () => {
     });
 
     expect([...rows.values()].map((row) => row.status)).toEqual(['FAILED']);
+    expect(await pushFailures('CUSTOMER_APPROVED', 'provider_error')).toBe(
+      failuresBefore + 1,
+    );
     expect(deviceUpdates).toEqual([]);
     expect(devices[0]!.pushEnabled).toBe(true);
   });

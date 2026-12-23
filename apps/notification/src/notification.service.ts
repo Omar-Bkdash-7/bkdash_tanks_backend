@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { LOGGER } from '@bkdash/common';
+import { LOGGER, pushSendFailuresTotal } from '@bkdash/common';
 import type { Logger } from 'pino';
 import type { Prisma } from './generated/prisma/client.js';
 import { Mailer } from './mail/mailer.js';
@@ -335,11 +335,16 @@ export class NotificationService {
           where: { id: notificationId },
           data: { status: 'FAILED', lastError: message },
         });
+        const permanentToken = isPermanentPushTokenError(error);
+        pushSendFailuresTotal.inc({
+          template,
+          reason: permanentToken ? 'permanent_token' : 'provider_error',
+        });
         this.logger.warn(
           { correlationId, template, attempts, deviceId: device.id, err: message },
           'notification.push_failed',
         );
-        if (isPermanentPushTokenError(error)) {
+        if (permanentToken) {
           await this.disableDeadDevice(device.id, correlationId);
         }
       }
