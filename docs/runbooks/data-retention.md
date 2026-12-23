@@ -19,14 +19,17 @@ service owns.
 | Expired idempotency keys | `idempotency_keys` | Deleted at `expires_at` (24 h TTL) | `maintenance-<service>` |
 | Expired refresh tokens | `refresh_tokens` (auth only) | Deleted at `expires_at` | `maintenance-auth` |
 | Security events | `auth_events` (auth only) | 90 days after `created_at` | `maintenance-auth` |
+| Notification delivery ledger | `notifications` (notification only) | 90 days after `created_at` for `SENT` and `FAILED` rows; `QUEUED`/`SUPPRESSED` rows are never pruned | `maintenance-notification` |
 | Financial/audit documents | service tables, `audit_trail` | Not automatically pruned; kept for accounting and audit history | none |
 
 The retention indexes (`outbox_events_published_at_idx`,
 `processed_messages_processed_at_idx`, `idempotency_keys_expires_at_idx`,
-`auth_events_created_at_idx`) keep each batched delete index-backed instead of
-scanning the whole table. See ADR-072 (`docs/adr/072-m6-maintenance-jobs.md`)
-for the decision and the verification record
-(`docs/tasks/verification/m6.4-verification.md`).
+`auth_events_created_at_idx`, `notifications_status_created_at_idx`) keep each
+batched delete index-backed instead of scanning the whole table. See ADR-072
+(`docs/adr/072-m6-maintenance-jobs.md`) for the decision and the verification
+record (`docs/tasks/verification/m6.4-verification.md`). Notification rows still
+in `QUEUED` or `SUPPRESSED` are deliberately kept: a queued row is in flight and
+a suppressed row records an opt-out decision.
 
 ## Backups and broker definitions
 

@@ -12,6 +12,8 @@
 # The auth database additionally drops expired `refresh_tokens` (a rotated or
 # revoked token past its lifetime can never be presented again) and
 # `auth_events` older than 90 days (the security trail's retention).
+# The notification database additionally drops SENT/FAILED `notifications`
+# ledger rows older than 90 days; QUEUED and SUPPRESSED rows are not touched.
 #
 # The script is `scripts/ops/maintenance.mjs` inside the service image, with the
 # service's own DATABASE_URL: a job deletes rows from the database it owns and
@@ -133,6 +135,7 @@ spec:
                 - --outbox-days=30
                 - --processed-days=14
                 - --idempotency
+                - --notifications-days=90
               env:
                 - name: NOTIFICATION_DB_USER
                   valueFrom:

@@ -44,8 +44,10 @@ stuck-return monitors already exist as RPC CronJobs).
    | `idempotency_keys` (expired) | deleted at `expires_at` | 03 defines a 24 h key; an expired key is already treated as absent |
    | `refresh_tokens` (expired) | deleted at `expires_at` | a token past its lifetime can never be presented, rotated or revoked again |
    | `auth_events` | 90 days | the security trail's window; the auth database alone |
+   | `notifications` (`SENT`/`FAILED`) | 90 days after `created_at` | the notification database alone; `QUEUED` is in flight and `SUPPRESSED` records an opt-out decision, so neither is pruned |
 
-   Every service sweeps the first three; auth adds the last two.
+   Every service sweeps the first three; auth adds the next two and notification
+   adds the ledger sweep.
 
 3. **The schedule is staggered** (03:10–03:45 by service, one per five
    minutes) so eight sweeps do not hit PostgreSQL on the same tick.

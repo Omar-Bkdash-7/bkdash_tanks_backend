@@ -6,12 +6,15 @@
  * The tables it prunes are the platform's structural ones (03-common-tables.md):
  * `outbox_events` rows already published, `processed_messages` older than the
  * dedupe horizon, expired `idempotency_keys`, and — in the auth database only —
- * expired `refresh_tokens` and old `auth_events`. Every service database has
- * the first three, so the same script runs everywhere with the service's own
- * DATABASE_URL and skips a table it does not have.
+ * expired `refresh_tokens` and old `auth_events`. The notification database
+ * also drops SENT/FAILED delivery-ledger rows past its retention window (never
+ * QUEUED or SUPPRESSED rows). Every service database has the first three, so
+ * the same script runs everywhere with the service's own DATABASE_URL and skips
+ * a table it does not have.
  *
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --processed-days=14 --idempotency
  *   node scripts/ops/maintenance.mjs --refresh-tokens --auth-events-days=90
+ *   node scripts/ops/maintenance.mjs --notifications-days=90
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --dry-run
  *
  * Deletes run in bounded batches (5000 rows) so a first run on a large table
@@ -24,7 +27,8 @@ import pg from 'pg';
 
 const USAGE =
   'usage: maintenance.mjs [--outbox-days=N] [--processed-days=N] ' +
-  '[--idempotency] [--refresh-tokens] [--auth-events-days=N] [--dry-run]';
+  '[--idempotency] [--refresh-tokens] [--auth-events-days=N] ' +
+  '[--notifications-days=N] [--dry-run]';
 
 const options = {
   outboxDays: undefined,
@@ -32,6 +36,7 @@ const options = {
   idempotency: false,
   refreshTokens: false,
   authEventsDays: undefined,
+  notificationsDays: undefined,
   dryRun: false,
 };
 
@@ -48,7 +53,8 @@ for (const arg of process.argv.slice(2)) {
   switch (name) {
     case 'outbox-days':
     case 'processed-days':
-    case 'auth-events-days': {
+    case 'auth-events-days':
+    case 'notifications-days': {
       const days = Number(raw);
       if (!Number.isInteger(days) || days < 1) {
         fail(64, `--${name} needs a positive integer, got ${String(raw)}`);
@@ -56,6 +62,7 @@ for (const arg of process.argv.slice(2)) {
       if (name === 'outbox-days') options.outboxDays = days;
       if (name === 'processed-days') options.processedDays = days;
       if (name === 'auth-events-days') options.authEventsDays = days;
+      if (name === 'notifications-days') options.notificationsDays = days;
       break;
     }
     case 'idempotency':
@@ -77,7 +84,8 @@ if (
   options.processedDays === undefined &&
   !options.idempotency &&
   !options.refreshTokens &&
-  options.authEventsDays === undefined
+  options.authEventsDays === undefined &&
+  options.notificationsDays === undefined
 ) {
   fail(64, USAGE);
 }
@@ -164,6 +172,18 @@ async function main() {
           'auth_events',
           "created_at < now() - ($1::int * interval '1 day')",
           [options.authEventsDays],
+        ),
+      );
+    }
+    if (options.notificationsDays !== undefined) {
+      // Only terminal rows: QUEUED is in flight and SUPPRESSED records a
+      // deliberate opt-out decision that is useful for support history.
+      // The (status, created_at) index keeps the batched delete bounded.
+      results.push(
+        await purge(
+          'notifications',
+          "status IN ('SENT', 'FAILED') AND created_at < now() - ($1::int * interval '1 day')",
+          [options.notificationsDays],
         ),
       );
     }
