@@ -365,6 +365,122 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     expect(cleared.body.item).toMatchObject({ imageKey: null, imageUrl: null });
   });
 
+  it('manages categories with sizes and images, refusing deletion while referenced', async () => {
+    const listed = await http()
+      .get('/v1/categories')
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(listed.body.total).toBe(3);
+    const horizontal = (listed.body.categories as Array<Record<string, unknown>>).find(
+      (category) => category.nameEn === 'Horizontal',
+    );
+    expect(horizontal?.sizes).toEqual([200, 250, 300, 500, 550, 650, 700, 750, 1000]);
+
+    const validPngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const uploaded = await http()
+      .post('/v1/categories/images')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        contentType: 'image/png',
+        dataBase64: validPngBytes.toString('base64'),
+      })
+      .expect(201);
+    expect(uploaded.body.imageKey).toMatch(/^categories\/.+\.png$/);
+    const categoryImageUrl = new URL(uploaded.body.imageUrl as string);
+    expect(categoryImageUrl.origin).toBe(minio.endpoint);
+    const download = await fetch(categoryImageUrl);
+    expect(download.status).toBe(200);
+    expect(Buffer.from(await download.arrayBuffer()).equals(validPngBytes)).toBe(true);
+
+    const invalid = await http()
+      .post('/v1/categories/images')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        contentType: 'image/png',
+        dataBase64: Buffer.from('not an image').toString('base64'),
+      });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body.code).toBe('invalid_body');
+
+    const created = await http()
+      .post('/v1/categories')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        name: '\u0641\u0626\u0629 \u0627\u062e\u062a\u0628\u0627\u0631',
+        nameEn: 'E2E category',
+        sortOrder: 99,
+        sizes: [1000, 500, 500],
+        imageKey: uploaded.body.imageKey,
+      })
+      .expect(201);
+    expect(created.body.category).toMatchObject({
+      nameEn: 'E2E category',
+      sizes: [500, 1000],
+      imageKey: uploaded.body.imageKey,
+    });
+    expect(new URL(created.body.category.imageUrl as string).origin).toBe(minio.endpoint);
+    const categoryId = created.body.category.categoryId as string;
+
+    const updated = await http()
+      .patch(`/v1/categories/${categoryId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ nameEn: 'E2E renamed', sizes: [2000], imageKey: null })
+      .expect(200);
+    expect(updated.body.category).toMatchObject({
+      nameEn: 'E2E renamed',
+      sizes: [2000],
+      imageKey: null,
+      imageUrl: null,
+    });
+
+    await http()
+      .patch(`/v1/categories/${categoryId}`)
+      .set('authorization', `Bearer ${staffToken}`)
+      .send({ name: 'not allowed' })
+      .expect(403);
+    await http()
+      .delete(`/v1/categories/${categoryId}`)
+      .set('authorization', `Bearer ${staffToken}`)
+      .expect(403);
+
+    await http()
+      .post('/v1/items')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        sku: 'E2E-CAT-REF',
+        type: 'RAW_MATERIAL',
+        name: 'Category referenced item',
+        unitCode: 'KG',
+        categoryId,
+      })
+      .expect(201);
+    const refused = await http()
+      .delete(`/v1/categories/${categoryId}`)
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('category_in_use');
+
+    const temporary = await http()
+      .post('/v1/categories')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Temporary', sortOrder: 100 })
+      .expect(201);
+    const temporaryId = temporary.body.category.categoryId as string;
+    const removed = await http()
+      .delete(`/v1/categories/${temporaryId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(removed.body).toEqual({ categoryId: temporaryId });
+    const missing = await http()
+      .delete(`/v1/categories/${temporaryId}`)
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('not_found');
+  });
+
   it('refuses a write without the permission and a duplicate SKU with 409', async () => {
     await http()
       .post('/v1/items')

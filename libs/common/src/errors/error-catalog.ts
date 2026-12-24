@@ -170,6 +170,11 @@ export const ERROR_CATALOG = {
     en: 'No matching resource',
     ar: 'لا يوجد مورد مطابق',
   },
+  category_in_use: {
+    status: 409,
+    en: 'The category is still used by items',
+    ar: 'الفئة مستخدمة في أصناف',
+  },
   customer_not_found: {
     status: 404,
     en: 'Customer not found',

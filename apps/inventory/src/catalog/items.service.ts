@@ -1,13 +1,11 @@
 import {
   INVENTORY_ITEM_CHANGED_EVENT,
-  ITEM_IMAGE_MAX_BYTES,
   makeEventEnvelope,
   newEventId,
   type ItemArchiveMessage,
   type ItemArchiveResponse,
   type ItemCreateMessage,
   type ItemCreateResponse,
-  type ItemImageContentType,
   type ItemImageUploadMessage,
   type ItemImageUploadResponse,
   type ItemImagesMessage,
@@ -21,13 +19,16 @@ import {
   type ItemsListResponse,
   type TankSpecFields,
 } from '@bkdash/contracts';
-import { itemImageStorageFailuresTotal } from '@bkdash/common';
 import type { RpcHandlerContext } from '@bkdash/messaging';
 import { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
+  removeStoredImage,
+  signImageUrl,
+  storeUploadedImage,
+} from './image-upload.js';
+import {
   DisabledItemImageStorage,
-  ItemImageStorageUnavailableError,
   type ItemImageStorage,
 } from './item-image.storage.js';
 
@@ -71,41 +72,6 @@ export interface ItemsServiceOptions {
   prisma: DbClient;
   outbox: OutboxService;
   storage?: ItemImageStorage;
-}
-
-const IMAGE_EXTENSIONS: Record<ItemImageContentType, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
-
-/** The file signature must match the declared content type: an HTML page
- * renamed `.png` is not an image and must never reach the bucket. */
-function matchesImageSignature(
-  body: Buffer,
-  contentType: ItemImageContentType,
-): boolean {
-  if (contentType === 'image/jpeg') {
-    return body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
-  }
-  if (contentType === 'image/png') {
-    return (
-      body.length >= 8 &&
-      body[0] === 0x89 &&
-      body[1] === 0x50 &&
-      body[2] === 0x4e &&
-      body[3] === 0x47 &&
-      body[4] === 0x0d &&
-      body[5] === 0x0a &&
-      body[6] === 0x1a &&
-      body[7] === 0x0a
-    );
-  }
-  return (
-    body.length >= 12 &&
-    body.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    body.subarray(8, 12).toString('ascii') === 'WEBP'
-  );
 }
 
 function tankSpecColumns(spec: TankSpecFields): {
@@ -232,44 +198,19 @@ export class ItemsService {
     this.storage = options.storage ?? new DisabledItemImageStorage();
   }
 
-  /** Records a storage failure without putting error text or keys in labels. */
-  private recordImageStorageFailure(
-    operation: 'put' | 'sign' | 'delete',
-    error: unknown,
-  ): void {
-    itemImageStorageFailuresTotal.inc({
-      operation,
-      reason:
-        error instanceof ItemImageStorageUnavailableError
-          ? 'not_configured'
-          : 'error',
-    });
-  }
-
   /** Signs an image key (or null); a signing failure never breaks a read. */
-  private async imageUrlOf(imageKey: string | null): Promise<string | null> {
-    if (imageKey === null) return null;
-    try {
-      return await this.storage.signedUrl(imageKey);
-    } catch (error) {
-      this.recordImageStorageFailure('sign', error);
-      return null;
-    }
+  private imageUrlOf(imageKey: string | null): Promise<string | null> {
+    return signImageUrl(this.storage, imageKey);
   }
 
   private async snapshotOf(item: ItemWithRelations): Promise<ItemSnapshot> {
     return toItemSnapshot(item, await this.imageUrlOf(item.imageKey));
   }
 
-  private async removeImage(imageKey: string | null): Promise<void> {
-    if (imageKey === null) return;
-    try {
-      await this.storage.remove(imageKey);
-    } catch (error) {
-      // The item row already points at the new image (or none); a leftover
-      // object is invisible to every client and must not fail the write.
-      this.recordImageStorageFailure('delete', error);
-    }
+  private removeImage(imageKey: string | null): Promise<void> {
+    // The item row already points at the new image (or none); a leftover
+    // object is invisible to every client and must not fail the write.
+    return removeStoredImage(this.storage, imageKey);
   }
 
   async create(
@@ -701,28 +642,7 @@ export class ItemsService {
   async uploadImage(
     message: ItemImageUploadMessage,
   ): Promise<ItemImageUploadResponse> {
-    const body = Buffer.from(message.dataBase64, 'base64');
-    if (
-      body.length === 0 ||
-      body.length > ITEM_IMAGE_MAX_BYTES ||
-      !matchesImageSignature(body, message.contentType)
-    ) {
-      return { ok: false, reason: 'invalid_body' };
-    }
-
-    const key = `items/${newEventId()}.${IMAGE_EXTENSIONS[message.contentType]}`;
-    try {
-      await this.storage.put(key, body, message.contentType);
-    } catch (error) {
-      this.recordImageStorageFailure('put', error);
-      return { ok: false, reason: 'service_unavailable' };
-    }
-    const imageUrl = await this.imageUrlOf(key);
-    if (imageUrl === null) {
-      await this.removeImage(key);
-      return { ok: false, reason: 'service_unavailable' };
-    }
-    return { ok: true, image: { imageKey: key, imageUrl } };
+    return storeUploadedImage(this.storage, 'items', message);
   }
 
   /** Bulk image lookup for the customer catalog join (ADR-057). Unknown ids

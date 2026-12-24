@@ -31,7 +31,9 @@ export const INVENTORY_ITEMS_IMAGES_UPLOAD_RPC = 'inventory.items.images.upload'
 export const INVENTORY_ITEMS_IMAGES_RPC = 'inventory.items.images';
 export const INVENTORY_CATEGORIES_CREATE_RPC = 'inventory.categories.create';
 export const INVENTORY_CATEGORIES_UPDATE_RPC = 'inventory.categories.update';
+export const INVENTORY_CATEGORIES_DELETE_RPC = 'inventory.categories.delete';
 export const INVENTORY_CATEGORIES_LIST_RPC = 'inventory.categories.list';
+export const INVENTORY_CATEGORIES_IMAGES_UPLOAD_RPC = 'inventory.categories.images.upload';
 
 /** `items.type` (docs/design/05-inventory.md). */
 export const itemTypeSchema = z.enum([
@@ -416,6 +418,21 @@ export function parseItemImagesMessage(value: unknown): ItemImagesMessage {
 
 /* ─── categories ────────────────────────────────────────────────────────── */
 
+/** Tank capacities (liters) a category offers in the finished-product form. */
+export const categorySizesSchema = z
+  .array(z.number().int().min(1).max(1_000_000))
+  .max(100);
+
+export type CategorySizes = z.infer<typeof categorySizesSchema>;
+
+/** Keys handed out by `POST /v1/categories/images`. */
+const categoryImageKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^categories\//, 'must be a category image key');
+
 export const categorySnapshotSchema = z
   .object({
     categoryId: z.uuid(),
@@ -423,6 +440,9 @@ export const categorySnapshotSchema = z
     nameEn: z.string().max(80).nullable(),
     sortOrder: z.number().int(),
     isActive: z.boolean(),
+    sizes: categorySizesSchema.optional(),
+    imageKey: z.string().min(1).max(200).nullable().optional(),
+    imageUrl: z.url().nullable().optional(),
   })
   .strict();
 
@@ -434,6 +454,8 @@ export const categoryCreateMessageSchema = z
     name: z.string().trim().min(1).max(80),
     nameEn: z.string().trim().min(1).max(80).optional(),
     sortOrder: z.number().int().min(-1_000).max(1_000).optional(),
+    sizes: categorySizesSchema.optional(),
+    imageKey: categoryImageKeySchema.optional(),
   })
   .strict();
 
@@ -453,6 +475,8 @@ export const categoryUpdateMessageSchema = z
     nameEn: z.string().trim().min(1).max(80).nullable().optional(),
     sortOrder: z.number().int().min(-1_000).max(1_000).optional(),
     isActive: z.boolean().optional(),
+    sizes: categorySizesSchema.optional(),
+    imageKey: categoryImageKeySchema.nullable().optional(),
   })
   .strict();
 
@@ -464,6 +488,24 @@ export const categoryUpdateResponseSchema = z.union([
 ]);
 
 export type CategoryUpdateResponse = z.infer<typeof categoryUpdateResponseSchema>;
+
+export const categoryDeleteMessageSchema = z
+  .object({ actor: actorField, categoryId: z.uuid() })
+  .strict();
+
+export type CategoryDeleteMessage = z.infer<typeof categoryDeleteMessageSchema>;
+
+export const categoryDeleteResponseSchema = z.union([
+  z.object({ ok: z.literal(true), categoryId: z.uuid() }).strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      reason: z.enum(['not_found', 'category_in_use']),
+    })
+    .strict(),
+]);
+
+export type CategoryDeleteResponse = z.infer<typeof categoryDeleteResponseSchema>;
 
 export const categoriesListMessageSchema = z
   .object({
@@ -914,6 +956,10 @@ export function parseCategoryCreateMessage(value: unknown): CategoryCreateMessag
 
 export function parseCategoryUpdateMessage(value: unknown): CategoryUpdateMessage {
   return categoryUpdateMessageSchema.parse(value);
+}
+
+export function parseCategoryDeleteMessage(value: unknown): CategoryDeleteMessage {
+  return categoryDeleteMessageSchema.parse(value);
 }
 
 export function parseCategoriesListMessage(

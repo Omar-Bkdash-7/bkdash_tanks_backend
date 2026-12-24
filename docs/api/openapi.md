@@ -601,6 +601,7 @@ wire, the reference Arabic translation for the app, and the situation.
 | code | status | English message | Arabic message | notes |
 |---|---|---|---|---|
 | `not_found` | 404 | No matching resource | لا يوجد مورد مطابق | Generic not-found reason. |
+| `category_in_use` | 409 | The category is still used by items | الفئة مستخدمة في أصناف | `DELETE /v1/categories/{categoryId}` when items still reference it. |
 | `record_not_found` | 404 | No matching resource | لا يوجد مورد مطابق | The service-level generic. |
 | `customer_not_found` | 404 | Customer not found | العميل غير موجود | |
 | `supplier_not_found` | 404 | Supplier not found | المورد غير موجود | |
