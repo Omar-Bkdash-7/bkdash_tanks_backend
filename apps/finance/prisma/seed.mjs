@@ -38,6 +38,10 @@ const CATEGORIES = [
   { code: 'MAINTENANCE', name: 'صيانة', nameEn: 'Maintenance', sortOrder: 40 },
   { code: 'TRANSPORT', name: 'نقل وشحن', nameEn: 'Transport', sortOrder: 50 },
   { code: 'SUPPLIES', name: 'مستلزمات', nameEn: 'Supplies', sortOrder: 60 },
+  { code: 'CUSTOMS', name: 'جمارك', nameEn: 'Customs', sortOrder: 70 },
+  { code: 'BANK_FEES', name: 'رسوم مصرفية', nameEn: 'Bank fees', sortOrder: 75 },
+  { code: 'MARKETING', name: 'إعلان وتسويق', nameEn: 'Marketing and advertising', sortOrder: 80 },
+  { code: 'INSURANCE', name: 'تأمين', nameEn: 'Insurance', sortOrder: 85 },
   { code: 'OTHER', name: 'مصاريف أخرى', nameEn: 'Other', sortOrder: 90 },
 ];
 

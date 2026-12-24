@@ -1,6 +1,7 @@
 import {
   parseCategoriesListMessage,
   parseCategoryCreateMessage,
+  parseCategoryDeleteMessage,
   parseCategoryUpdateMessage,
   parseItemArchiveMessage,
   parseItemCreateMessage,
@@ -12,6 +13,7 @@ import {
   parseUnitsListMessage,
   type CategoriesListResponse,
   type CategoryCreateResponse,
+  type CategoryDeleteResponse,
   type CategoryUpdateResponse,
   type ItemArchiveResponse,
   type ItemCreateResponse,
@@ -94,8 +96,16 @@ export class CategoriesRpcHandlers {
     return this.categories.update(parseCategoryUpdateMessage(raw));
   }
 
+  async handleDelete(raw: unknown): Promise<CategoryDeleteResponse> {
+    return this.categories.remove(parseCategoryDeleteMessage(raw));
+  }
+
   async handleList(raw: unknown): Promise<CategoriesListResponse> {
     return this.categories.list(parseCategoriesListMessage(raw));
+  }
+
+  async handleImageUpload(raw: unknown): Promise<ItemImageUploadResponse> {
+    return this.categories.uploadImage(parseItemImageUploadMessage(raw));
   }
 }
 

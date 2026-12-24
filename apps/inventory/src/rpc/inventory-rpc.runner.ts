@@ -8,6 +8,8 @@ import {
   INVENTORY_ADJUSTMENTS_LIST_RPC,
   INVENTORY_ADJUSTMENTS_UPDATE_RPC,
   INVENTORY_CATEGORIES_CREATE_RPC,
+  INVENTORY_CATEGORIES_DELETE_RPC,
+  INVENTORY_CATEGORIES_IMAGES_UPLOAD_RPC,
   INVENTORY_CATEGORIES_LIST_RPC,
   INVENTORY_CATEGORIES_UPDATE_RPC,
   INVENTORY_ITEMS_ARCHIVE_RPC,
@@ -61,14 +63,15 @@ import { StockRpcHandlers } from './stock-rpc.handlers.js';
 export const INVENTORY_RPC_RABBIT_URL = Symbol('bkdash.inventory.rpc.rabbitUrl');
 
 /**
- * Runs the inventory service's twenty queues for the lifetime of the app
- * (docs/tasks/m2.md M2.2, M2.4 and M2.5): the eleven catalogue queues — items
- * create/update/archive/list/resolve, item images upload/images, categories
- * create/update/list and the units list (M7.5) — the
- * six stock-adjustment queues — create/update/confirm/cancel/get/list — the
- * three read queues — balances list, ledger list, availability check — and the
- * CONFIRM channel feeding the transactional outbox that publishes
- * `inventory.item.changed.v1` and `inventory.stock-low.v1`.
+ * Runs the inventory service's twenty-two queues for the lifetime of the app
+ * (docs/tasks/m2.md M2.2, M2.4 and M2.5): the thirteen catalogue queues —
+ * items create/update/archive/list/resolve, item images upload/images,
+ * categories create/update/delete/list, category images upload and the units
+ * list (M7.5) — the six stock-adjustment queues —
+ * create/update/confirm/cancel/get/list — the three read queues — balances
+ * list, ledger list, availability check — and the CONFIRM channel feeding the
+ * transactional outbox that publishes `inventory.item.changed.v1` and
+ * `inventory.stock-low.v1`.
  *
  * A missing broker token makes the whole runner a no-op — bare boots (the
  * generated e2e, unit tests) stay legitimate, the M1.4 pattern.
@@ -121,7 +124,7 @@ export class InventoryRpcRunner {
       new ItemsService({ prisma: this.prisma, outbox, storage: imageStorage }),
     );
     const categories = new CategoriesRpcHandlers(
-      new CategoriesService({ prisma: this.prisma }),
+      new CategoriesService({ prisma: this.prisma, storage: imageStorage }),
     );
     const units = new UnitsRpcHandlers(new UnitsService(this.prisma));
     const adjustments = new AdjustmentsRpcHandlers(
@@ -146,7 +149,12 @@ export class InventoryRpcRunner {
       [INVENTORY_ITEMS_IMAGES_RPC, (raw) => items.handleImages(raw)],
       [INVENTORY_CATEGORIES_CREATE_RPC, (raw) => categories.handleCreate(raw)],
       [INVENTORY_CATEGORIES_UPDATE_RPC, (raw) => categories.handleUpdate(raw)],
+      [INVENTORY_CATEGORIES_DELETE_RPC, (raw) => categories.handleDelete(raw)],
       [INVENTORY_CATEGORIES_LIST_RPC, (raw) => categories.handleList(raw)],
+      [
+        INVENTORY_CATEGORIES_IMAGES_UPLOAD_RPC,
+        (raw) => categories.handleImageUpload(raw),
+      ],
       [INVENTORY_UNITS_LIST_RPC, (raw) => units.handleList(raw)],
       [INVENTORY_ADJUSTMENTS_CREATE_RPC, (raw) => adjustments.handleCreate(raw)],
       [INVENTORY_ADJUSTMENTS_UPDATE_RPC, (raw) => adjustments.handleUpdate(raw)],

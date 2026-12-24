@@ -67,6 +67,11 @@
       "en": "Body failed schema validation",
       "ar": "فشل جسم الطلب في التحقق"
     },
+    "category_in_use": {
+      "status": 409,
+      "en": "The category is still used by items",
+      "ar": "الفئة مستخدمة في أصناف"
+    },
     "credit_limit_exceeded": {
       "status": 409,
       "en": "Credit limit exceeded",

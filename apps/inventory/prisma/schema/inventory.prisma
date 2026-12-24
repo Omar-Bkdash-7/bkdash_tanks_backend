@@ -95,11 +95,15 @@ model Unit {
 
 /// Grouping used by the item list filters and the UI pickers.
 model ItemCategory {
-  id        String  @id @default(uuid(7)) @db.Uuid
-  name      String  @db.VarChar(80)
-  nameEn    String? @map("name_en") @db.VarChar(80)
-  sortOrder Int     @default(0) @map("sort_order")
-  isActive  Boolean @default(true) @map("is_active")
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(80)
+  nameEn    String?  @map("name_en") @db.VarChar(80)
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  // Tank sizes the finished-product form offers once this category is picked
+  // (liters, ascending, unique). Empty for categories that are not tanks.
+  sizes     Int[]    @default([])
+  imageKey  String?  @map("image_key") @db.VarChar(200)
 
   // <audit> (02-conventions.md).
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

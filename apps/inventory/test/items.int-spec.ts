@@ -138,7 +138,7 @@ describe('inventory items and categories (integration)', () => {
       }),
     );
     categories = new CategoriesRpcHandlers(
-      new CategoriesService({ prisma }),
+      new CategoriesService({ prisma, storage }),
     );
   });
 
@@ -492,26 +492,127 @@ describe('inventory items and categories (integration)', () => {
     expect(created.item.imageUrl).toBeNull();
   });
 
-  it('creates, updates and lists categories', async () => {
+  it('seeds the tank, raw material and workshop categories', async () => {
+    const list = await categories.handleList({});
+    expect(list.total).toBe(15);
+    expect(list.categories.map((category) => category.nameEn)).toEqual(
+      expect.arrayContaining([
+        'Polyethylene resin',
+        'Masterbatch',
+        'Additives and stabilizers',
+        'Tank fittings and parts',
+        'Packaging materials',
+        'Transport tanks',
+        'Underground tanks',
+        'Septic tanks',
+        'Chemical tanks',
+        'Fuel',
+      ]),
+    );
+    const horizontal = list.categories.find(
+      (category) => category.nameEn === 'Horizontal',
+    );
+    expect(horizontal?.sizes).toEqual([
+      200, 250, 300, 500, 550, 650, 700, 750, 1000,
+    ]);
+    const vertical = list.categories.find(
+      (category) => category.nameEn === 'Vertical',
+    );
+    expect(vertical?.sizes).toEqual([500, 1000, 1500, 2000, 3000, 5000]);
+    const cylindrical = list.categories.find(
+      (category) => category.nameEn === 'Horizontal cylindrical',
+    );
+    expect(cylindrical?.sizes).toEqual([500, 1000, 2000]);
+  });
+
+  it('creates, updates and lists categories with sizes and an image', async () => {
+    const upload = await categories.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(upload.ok).toBe(true);
+    if (!upload.ok) return;
+    expect(upload.image.imageKey).toMatch(/^categories\//);
+    expect(upload.image.imageUrl).toContain(upload.image.imageKey);
+
     const created = await categories.handleCreate({
       actor: ACTOR,
       name: 'Tanks',
       sortOrder: 10,
+      sizes: [1000, 500, 500],
+      imageKey: upload.image.imageKey,
     });
     expect(created.ok).toBe(true);
+    expect(created.category.sizes).toEqual([500, 1000]);
+    expect(created.category.imageKey).toBe(upload.image.imageKey);
+    expect(created.category.imageUrl).toContain(upload.image.imageKey);
 
     const updated = await categories.handleUpdate({
       actor: ACTOR,
       categoryId: created.category.categoryId,
       nameEn: 'Water tanks',
+      sizes: [2000, 1000],
+      imageKey: null,
     });
     expect(updated.ok).toBe(true);
     if (updated.ok) {
       expect(updated.category.nameEn).toBe('Water tanks');
+      expect(updated.category.sizes).toEqual([1000, 2000]);
+      expect(updated.category.imageKey).toBeNull();
+      expect(updated.category.imageUrl).toBeNull();
     }
+    expect(storage.removed).toContain(upload.image.imageKey);
 
     const list = await categories.handleList({});
-    expect(list.total).toBe(1);
-    expect(list.categories[0].name).toBe('Tanks');
+    expect(list.total).toBe(16);
+    const listed = list.categories.find(
+      (category) => category.categoryId === created.category.categoryId,
+    );
+    expect(listed?.name).toBe('Tanks');
+    expect(listed?.sizes).toEqual([1000, 2000]);
+  });
+
+  it('deletes an unreferenced category but refuses one items use', async () => {
+    const unreferenced = await categories.handleCreate({
+      actor: ACTOR,
+      name: 'Unreferenced',
+      sortOrder: 90,
+    });
+    expect(unreferenced.ok).toBe(true);
+    const removed = await categories.handleDelete({
+      actor: ACTOR,
+      categoryId: unreferenced.category.categoryId,
+    });
+    expect(removed).toEqual({
+      ok: true,
+      categoryId: unreferenced.category.categoryId,
+    });
+    const missing = await categories.handleDelete({
+      actor: ACTOR,
+      categoryId: unreferenced.category.categoryId,
+    });
+    expect(missing).toEqual({ ok: false, reason: 'not_found' });
+
+    const referenced = await categories.handleCreate({
+      actor: ACTOR,
+      name: 'Referenced',
+      sortOrder: 91,
+    });
+    expect(referenced.ok).toBe(true);
+    const item = await items.handleCreate({
+      actor: ACTOR,
+      sku: 'CATEGORY-REF',
+      type: 'TRADED_GOOD',
+      name: 'Category referenced item',
+      unitCode: 'PCS',
+      categoryId: referenced.category.categoryId,
+    });
+    expect(item.ok).toBe(true);
+    const refused = await categories.handleDelete({
+      actor: ACTOR,
+      categoryId: referenced.category.categoryId,
+    });
+    expect(refused).toEqual({ ok: false, reason: 'category_in_use' });
   });
 });
