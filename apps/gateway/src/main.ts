@@ -19,15 +19,18 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create(
     AppModule.forRoot({ config, logger, auth, runtime }),
-    // configureGatewayApp registers the JSON parser with the image-upload
-    // limit; Nest's default parser would otherwise stop at 100 kB.
+    // configureGatewayApp registers the route-scoped image-upload parser and
+    // the small default parsers; Nest's default JSON parser (100 kB) would
+    // otherwise also be mounted ahead of them.
     { logger: new PinoLoggerService(logger), bodyParser: false },
   );
   app.useGlobalFilters(new AllExceptionsFilter(logger));
   // Clean shutdown cancels the revocation consumer and closes the broker
   // and Redis connections (SessionRevocationRunner.onApplicationShutdown).
   app.enableShutdownHooks();
-  configureGatewayApp(app, auth.cors);
+  configureGatewayApp(app, auth.cors, {
+    trustProxyHops: runtime.trustProxyHops,
+  });
   await app.listen(config.port);
 }
 

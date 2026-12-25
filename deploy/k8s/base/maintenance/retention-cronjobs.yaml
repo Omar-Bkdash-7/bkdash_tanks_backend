@@ -15,10 +15,11 @@
 # The notification database additionally drops SENT/FAILED `notifications`
 # ledger rows older than 90 days; QUEUED and SUPPRESSED rows are not touched.
 # It also drops `devices` rows left disabled for 30 days (dead FCM tokens).
-# The inventory database also sweeps orphaned item-image objects from the
-# private MinIO bucket: unreferenced keys under `items/` older than 24 hours,
-# left behind by a cancelled upload or a best-effort delete that did not reach
-# the object store. This is the only maintenance job that talks to MinIO.
+# The inventory database also sweeps orphaned image objects from the private
+# MinIO bucket: unreferenced keys under `items/` and `categories/` older than
+# 24 hours, left behind by a cancelled upload or a best-effort delete that did
+# not reach the object store. This is the only maintenance job that talks to
+# MinIO.
 #
 # The script is `scripts/ops/maintenance.mjs` inside the service image, with the
 # service's own DATABASE_URL: a job deletes rows from the database it owns and

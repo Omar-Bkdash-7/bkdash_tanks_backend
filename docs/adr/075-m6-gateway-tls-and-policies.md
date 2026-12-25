@@ -58,13 +58,14 @@ no retries, no security headers.
    `null` on the write route.
 
 5. **Timeouts and a body limit on the Gateway.** `BackendTrafficPolicy/bkdash`
-   sets a 30-second request timeout and `requestBuffer` of 1Mi in
+   sets a 30-second request timeout and `requestBuffer` of 8Mi in
    `BufferAndLimit` mode, which makes the limit an actual maximum body size: a
-   larger request is answered 413 instead of being buffered without bound. The
-   same 30-second timeout is repeated on the read-retry policy because a
-   rule-level policy replaces the route action's settings for that rule — the
-   dump showed the GET routes falling back to Envoy's 15-second default until it
-   was added.
+   larger request is answered 413 instead of being buffered without bound (the
+   ceiling covers base64 image uploads; the gateway itself caps every other
+   route far lower). The same 30-second timeout is repeated on the read-retry
+   policy because a rule-level policy replaces the route action's settings for
+   that rule — the dump showed the GET routes falling back to Envoy's
+   15-second default until it was added.
 
 6. **Security headers on both rules.** HSTS, `nosniff`, frame denial and
    `no-referrer` are set through the route's `ResponseHeaderModifier` filters.
@@ -86,8 +87,9 @@ no retries, no security headers.
   verification note.
 - `localhost:8080` remains plain HTTP by design; the local name is the redirected
   one. A future stage with only a public name can drop the hostname scoping.
-- The 1Mi body limit is a platform-wide choice; an endpoint that needs to accept
-  larger payloads would raise it in one place or target a narrower policy.
+- The 8Mi body limit is a platform-wide choice that covers base64 image
+  uploads; an endpoint that needs to accept larger payloads would raise it in
+  one place or target a narrower policy.
 - Retries remain bounded (2) and are visible in the Envoy config; a write that
   fails is never silently repeated, which is the property the milestone asks to
   verify.

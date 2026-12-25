@@ -7,6 +7,9 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
 
     // Brokerless by default (bare boots are legitimate).
     expect(config.rabbitUrl).toBeUndefined();
+    // Direct exposure by default: an unconfigured deployment must not trust
+    // a client-supplied X-Forwarded-For header.
+    expect(config.trustProxyHops).toBe(0);
     // Rule 4's upper bound: the revocation keys outlive any token.
     expect(config.accessTokenTtlSeconds).toBe(900);
     // Rule 1: the default matches auth's own default, one number.
@@ -25,6 +28,7 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
   it('parses the full environment, including the broker', () => {
     const config = loadGatewayRuntimeConfig({
       GATEWAY_RABBITMQ_URL: 'amqp://gateway:pw@rabbit:5672',
+      GATEWAY_TRUST_PROXY_HOPS: '1',
       GATEWAY_ACCESS_TOKEN_TTL_SECONDS: '600',
       GATEWAY_RATE_LIMIT_IP: '200',
       GATEWAY_RATE_LIMIT_USER: '100',
@@ -37,6 +41,7 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
     });
 
     expect(config.rabbitUrl).toBe('amqp://gateway:pw@rabbit:5672');
+    expect(config.trustProxyHops).toBe(1);
     expect(config.accessTokenTtlSeconds).toBe(600);
     expect(config.otpResendIntervalSeconds).toBe(45);
     expect(config.rateLimit).toEqual({
@@ -76,5 +81,12 @@ describe('loadGatewayRuntimeConfig (M1.8)', () => {
     expect(() =>
       loadGatewayRuntimeConfig({ GATEWAY_RABBITMQ_URL: '   ' }),
     ).toThrow(/GATEWAY_RABBITMQ_URL/);
+    // Negative or fractional hop counts are not valid proxy configurations.
+    expect(() =>
+      loadGatewayRuntimeConfig({ GATEWAY_TRUST_PROXY_HOPS: '-1' }),
+    ).toThrow(/GATEWAY_TRUST_PROXY_HOPS/);
+    expect(() =>
+      loadGatewayRuntimeConfig({ GATEWAY_TRUST_PROXY_HOPS: '1.5' }),
+    ).toThrow(/GATEWAY_TRUST_PROXY_HOPS/);
   });
 });

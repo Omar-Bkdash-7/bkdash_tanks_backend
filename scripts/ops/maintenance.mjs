@@ -13,12 +13,12 @@
  * so the same script runs everywhere with the service's own DATABASE_URL and
  * skips a table it does not have.
  *
- * The inventory database additionally sweeps item-image objects under the
- * `items/` prefix that are older than the grace window and whose key is not
- * referenced by any `items.image_key` row (cancelled uploads, failed attaches,
- * or a best-effort delete that did not reach MinIO). Only the inventory image
- * gets the MinIO environment and network path for this flag; other databases
- * skip it.
+ * The inventory database additionally sweeps image objects under the `items/`
+ * and `categories/` prefixes that are older than the grace window and whose
+ * key is not referenced by any `items.image_key` or `item_categories.image_key`
+ * row (cancelled uploads, failed attaches, or a best-effort delete that did
+ * not reach MinIO). Only the inventory image gets the MinIO environment and
+ * network path for this flag; other databases skip it.
  *
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --processed-days=14 --idempotency
  *   node scripts/ops/maintenance.mjs --refresh-tokens --auth-events-days=90
@@ -125,9 +125,9 @@ if (options.pruneItemImagesHours !== undefined) {
 }
 
 const BATCH_SIZE = 5000;
-const ITEM_IMAGE_PREFIX = 'items/';
-const ITEM_IMAGE_DEFAULT_BUCKET = 'bkdash-item-images';
-const ITEM_IMAGE_BATCH_SIZE = 1000;
+const IMAGE_PREFIXES = ['items/', 'categories/'];
+const IMAGE_DEFAULT_BUCKET = 'bkdash-item-images';
+const IMAGE_LIST_BATCH_SIZE = 1000;
 const client = new pg.Client({
   connectionString: url,
   application_name: 'bkdash-maintenance',
@@ -148,14 +148,15 @@ function isMissingBucket(error) {
 }
 
 /**
- * Lists item-image objects under `items/`, drops candidates younger than the
- * grace window (an upload may still be waiting to be attached), and deletes
- * only keys that no `items.image_key` references. References are re-read per
- * delete batch, immediately before the delete, so the window in which an
- * operator could attach a stale key is as small as practical.
+ * Lists image objects under `items/` and `categories/`, drops candidates
+ * younger than the grace window (an upload may still be waiting to be
+ * attached), and deletes only keys that no `items.image_key` or
+ * `item_categories.image_key` references. References are re-read per delete
+ * batch, immediately before the delete, so the window in which an operator
+ * could attach a stale key is as small as practical.
  */
-async function pruneOrphanItemImages() {
-  const bucket = process.env.MINIO_BUCKET?.trim() || ITEM_IMAGE_DEFAULT_BUCKET;
+async function pruneOrphanImages() {
+  const bucket = process.env.MINIO_BUCKET?.trim() || IMAGE_DEFAULT_BUCKET;
   const s3 = new S3Client({
     region: 'us-east-1',
     endpoint: process.env.MINIO_ENDPOINT.trim(),
@@ -168,30 +169,32 @@ async function pruneOrphanItemImages() {
   const cutoff = new Date(Date.now() - options.pruneItemImagesHours * 60 * 60 * 1000);
   const candidates = [];
   let scanned = 0;
-  let continuationToken;
   try {
-    do {
-      const page = await s3.send(
-        new ListObjectsV2Command({
-          Bucket: bucket,
-          Prefix: ITEM_IMAGE_PREFIX,
-          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
-        }),
-      );
-      for (const object of page.Contents ?? []) {
-        if (typeof object.Key !== 'string' || !object.Key.startsWith(ITEM_IMAGE_PREFIX)) {
-          continue;
+    for (const prefix of IMAGE_PREFIXES) {
+      let continuationToken;
+      do {
+        const page = await s3.send(
+          new ListObjectsV2Command({
+            Bucket: bucket,
+            Prefix: prefix,
+            ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+          }),
+        );
+        for (const object of page.Contents ?? []) {
+          if (typeof object.Key !== 'string' || !object.Key.startsWith(prefix)) {
+            continue;
+          }
+          scanned += 1;
+          if (
+            object.LastModified instanceof Date &&
+            object.LastModified.getTime() < cutoff.getTime()
+          ) {
+            candidates.push(object.Key);
+          }
         }
-        scanned += 1;
-        if (
-          object.LastModified instanceof Date &&
-          object.LastModified.getTime() < cutoff.getTime()
-        ) {
-          candidates.push(object.Key);
-        }
-      }
-      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
-    } while (continuationToken);
+        continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (continuationToken);
+    }
   } catch (error) {
     if (isMissingBucket(error)) {
       return {
@@ -205,10 +208,12 @@ async function pruneOrphanItemImages() {
 
   let referenced = 0;
   let deleted = 0;
-  for (let index = 0; index < candidates.length; index += ITEM_IMAGE_BATCH_SIZE) {
-    const chunk = candidates.slice(index, index + ITEM_IMAGE_BATCH_SIZE);
+  for (let index = 0; index < candidates.length; index += IMAGE_LIST_BATCH_SIZE) {
+    const chunk = candidates.slice(index, index + IMAGE_LIST_BATCH_SIZE);
     const { rows } = await client.query(
-      'SELECT DISTINCT image_key FROM items WHERE image_key = ANY($1::text[])',
+      'SELECT DISTINCT image_key FROM items WHERE image_key = ANY($1::text[]) ' +
+        'UNION ' +
+        'SELECT DISTINCT image_key FROM item_categories WHERE image_key = ANY($1::text[])',
       [chunk],
     );
     const referencedInChunk = new Set(rows.map((row) => row.image_key));
@@ -225,7 +230,7 @@ async function pruneOrphanItemImages() {
     const errors = result.Errors ?? [];
     if (errors.length > 0) {
       throw new Error(
-        `failed to delete ${errors.length} item image object(s): ` +
+        `failed to delete ${errors.length} image object(s): ` +
           errors
             .slice(0, 5)
             .map((entry) => entry.Key ?? 'unknown')
@@ -338,7 +343,7 @@ async function main() {
       );
     }
     if (options.pruneItemImagesHours !== undefined) {
-      results.push(await pruneOrphanItemImages());
+      results.push(await pruneOrphanImages());
     }
   } finally {
     await client.end();

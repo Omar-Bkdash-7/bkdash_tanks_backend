@@ -169,11 +169,13 @@ The Redis stores disable the offline queue (a dead Redis must not hang
 the hot path behind endless reconnects) and expose `whenReady()` — a
 boot probe the int/e2e specs await; the throttler's `increment` awaits
 it first so a cold-start request waits out the handshake (milliseconds)
-instead of 500ing. `request.ip` is the socket address (no trust proxy is
-configured) — behind a load balancer the deployment must set
-`trust proxy` / the `X-Forwarded-For` handling or every client shares
-the LB's IP; noted as a deployment concern (M1.11+), not a code change
-today.
+instead of 500ing. `request.ip` is the socket address unless `trust proxy` is
+configured — behind a load balancer the deployment must trust the right number
+of proxy hops or every client shares the LB's IP. M1.11+ noted this as a
+deployment concern; the gateway now reads `GATEWAY_TRUST_PROXY_HOPS` (default
+`0`, so direct exposure ignores spoofable `X-Forwarded-For`), and the
+Kubernetes gateway Deployment sets it to `1` for Envoy Gateway, the public
+ingress the base network policy allows.
 
 ## Consequences
 

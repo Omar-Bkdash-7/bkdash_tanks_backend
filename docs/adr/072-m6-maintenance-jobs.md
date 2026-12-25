@@ -46,7 +46,7 @@ stuck-return monitors already exist as RPC CronJobs).
    | `auth_events` | 90 days | the security trail's window; the auth database alone |
    | `notifications` (`SENT`/`FAILED`) | 90 days after `created_at` | the notification database alone; `QUEUED` is in flight and `SUPPRESSED` records an opt-out decision, so neither is pruned |
    | `devices` (`push_enabled = false`) | 30 days after `updated_at` | dead tokens are disabled on permanent FCM errors; the delay lets a re-registration re-enable the row, and only rows that stayed disabled are pruned |
-   | item images (MinIO `items/` prefix) | 24-hour grace window; only keys no `items.image_key` references | an upload is attached by a later request, so young objects are never candidates; the sweep cleans up cancelled uploads and best-effort deletes that missed the object store |
+   | item and category images (MinIO `items/` and `categories/` prefixes) | 24-hour grace window; only keys neither `items.image_key` nor `item_categories.image_key` references | an upload is attached by a later request, so young objects are never candidates; the sweep cleans up cancelled uploads and best-effort deletes that missed the object store |
 
    Every service sweeps the first three; auth adds the next two and notification
    adds the ledger and disabled-device sweeps. Inventory adds the object-store
