@@ -9,6 +9,7 @@ import type {
   SchemaObject,
 } from '@nestjs/swagger';
 import helmet from 'helmet';
+import { json, urlencoded } from 'express';
 import type { GatewayCorsConfig } from './auth/gateway-auth.config.js';
 import { namedSchemas } from './http/api-schema.js';
 import {
@@ -324,12 +325,41 @@ export function buildOpenApiDocument(app: INestApplication) {
   return document;
 }
 
+const API_PREFIX = 'v1';
+
+/**
+ * Image uploads travel as base64 JSON (at most ~7 MB for a 5 MiB image) and
+ * are the only routes that need a body ceiling anywhere near that size.
+ * Every other route keeps a small limit so an anonymous caller cannot make
+ * the gateway buffer and parse megabytes before the guards and throttler run.
+ */
+const IMAGE_UPLOAD_PATHS = [
+  `/${API_PREFIX}/items/images`,
+  `/${API_PREFIX}/categories/images`,
+];
+const IMAGE_UPLOAD_BODY_LIMIT = '8mb';
+const DEFAULT_BODY_LIMIT = '256kb';
+
+/** The HTTP-surface options the runtime environment supplies. */
+export interface GatewayHttpOptions {
+  /**
+   * Number of trusted reverse-proxy hops in front of the gateway: 0 (the
+   * default) ignores `X-Forwarded-For` because direct clients could spoof it;
+   * the Kubernetes deployment sets 1 for Envoy Gateway, the public ingress.
+   */
+  trustProxyHops?: number;
+}
+
 /**
  * The gateway's HTTP surface (docs/tasks/m1.md M1.7), applied by main.ts
  * AND by the tests so they exercise exactly the production wiring:
  *
- * - `helmet` security headers on every response;
+ * - `trust proxy` for the configured reverse-proxy hop count, so per-IP rate
+ *   limits and audit rows see the client behind Envoy, not the proxy pod;
+ * - `helmet` security headers on every response (including parser errors);
  * - the CONFIGURABLE CORS policy from the environment (empty = disabled);
+ * - an 8 MB JSON limit ONLY on the two image-upload routes and a small
+ *   default everywhere else;
  * - the global path prefix `/v1` for every API route — the health probes
  *   (`/health/live`, `/health/ready`) are excluded: Kubernetes and the
  *   container HEALTHCHECK speak to them unprefixed;
@@ -338,19 +368,30 @@ export function buildOpenApiDocument(app: INestApplication) {
 export function configureGatewayApp(
   app: INestApplication,
   cors: GatewayCorsConfig,
+  options: GatewayHttpOptions = {},
 ): void {
-  // Item image uploads travel as base64 JSON (at most ~7 MB for a 5 MiB
-  // image); the default 100 kB JSON limit would reject every real photo.
   const expressApp = app as NestExpressApplication;
-  expressApp.useBodyParser('json', { limit: '8mb' });
-  expressApp.useBodyParser('urlencoded', { limit: '8mb', extended: true });
-  app.use(helmet());
+  const trustProxyHops = options.trustProxyHops ?? 0;
+  if (trustProxyHops > 0) {
+    expressApp.set('trust proxy', trustProxyHops);
+  }
 
+  // Helmet and CORS first so even a body-parser rejection (413) carries the
+  // security headers and, for an allowed browser origin, the CORS header.
+  app.use(helmet());
   if (cors.enabled) {
     app.enableCors({ origin: cors.origins });
   }
 
-  app.setGlobalPrefix('v1', {
+  // The route-scoped large parser must come BEFORE the small global one:
+  // body-parser skips a request whose body was already parsed. Everything
+  // else — including the public OTP and register routes — is capped at
+  // 256 KB before authentication, throttling or validation runs.
+  expressApp.use(IMAGE_UPLOAD_PATHS, json({ limit: IMAGE_UPLOAD_BODY_LIMIT }));
+  expressApp.use(json({ limit: DEFAULT_BODY_LIMIT }));
+  expressApp.use(urlencoded({ limit: DEFAULT_BODY_LIMIT, extended: true }));
+
+  app.setGlobalPrefix(API_PREFIX, {
     // `/metrics` is the M6.9 scrape endpoint: it lives outside the versioned
     // API surface, exactly like the probes.
     exclude: ['health/live', 'health/ready', 'metrics'],

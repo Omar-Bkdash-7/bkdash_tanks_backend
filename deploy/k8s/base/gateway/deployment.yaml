@@ -98,6 +98,12 @@ spec:
               value: "amqp://$(RABBITMQ_DEFAULT_USER):$(RABBITMQ_DEFAULT_PASS)@rabbitmq:5672"
             - name: GATEWAY_CORS_ORIGINS
               value: ""
+            # Envoy Gateway is the public ingress allowed to reach this pod
+            # (NetworkPolicy allow-gateway-ingress): trust one proxy hop so
+            # request.ip — and with it per-IP throttling and audit rows — is
+            # the real client, not the Envoy data-plane pod.
+            - name: GATEWAY_TRUST_PROXY_HOPS
+              value: "1"
           startupProbe:
             httpGet:
               path: /health/live

@@ -12,6 +12,9 @@ export default defineConfig({
       '**/node_modules/**',
       '**/dist/**',
       '**/.git/**',
+      // Local scratch area (gitignored): ad hoc `*.spec.ts` helpers there
+      // must not break `npm test`.
+      '**/.tmp/**',
       '**/*.int-spec.ts',
       '**/*.e2e-spec.ts',
     ],

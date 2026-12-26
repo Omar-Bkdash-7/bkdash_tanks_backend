@@ -28,6 +28,20 @@ spec:
           path:
             type: PathPrefix
             value: /bkdash-item-images
+      filters:
+        # The media route reaches MinIO directly, so it carries the same
+        # browser security headers as the API rules.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - name: X-Content-Type-Options
+                value: "nosniff"
+              - name: X-Frame-Options
+                value: "DENY"
+              - name: Referrer-Policy
+                value: "no-referrer"
       backendRefs:
         - name: minio
           port: 9000

@@ -17,6 +17,14 @@ export interface GatewayRuntimeConfig {
    */
   readonly rabbitUrl?: string;
   /**
+   * Number of trusted reverse-proxy hops in front of the gateway (Express
+   * `trust proxy`): 0 = direct, `X-Forwarded-For` ignored; 1 = one ingress
+   * proxy (Envoy Gateway in the Kubernetes manifests). Without it every
+   * anonymous client behind the proxy shares one per-IP rate-limit bucket and
+   * every audit row records the proxy pod's IP.
+   */
+  readonly trustProxyHops: number;
+  /**
    * The lifetime of an auth access token (docs/design/04-auth.md rule 4:
    * 10-15 minutes; auth's `AUTH_TOKEN_TTL_SECONDS`). The TTL of every
    * revocation key — a key living exactly this long covers the remaining
@@ -82,6 +90,15 @@ const gatewayRuntimeSchema = z.object({
     .optional()
     .describe(
       'RabbitMQ consumed for auth.session.revoked; absent = brokerless boot',
+    ),
+  GATEWAY_TRUST_PROXY_HOPS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(10)
+    .default(0)
+    .describe(
+      'Trusted reverse-proxy hops (0 = direct; 1 = Envoy Gateway in k8s)',
     ),
   GATEWAY_ACCESS_TOKEN_TTL_SECONDS: z.coerce
     .number()
@@ -192,6 +209,7 @@ export function loadGatewayRuntimeConfig(
     ...(variables.GATEWAY_RABBITMQ_URL
       ? { rabbitUrl: variables.GATEWAY_RABBITMQ_URL }
       : {}),
+    trustProxyHops: variables.GATEWAY_TRUST_PROXY_HOPS,
     accessTokenTtlSeconds: variables.GATEWAY_ACCESS_TOKEN_TTL_SECONDS,
     otpResendIntervalSeconds: variables.AUTH_OTP_RESEND_INTERVAL_SECONDS,
     rateLimit: Object.freeze({

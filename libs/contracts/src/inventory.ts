@@ -93,6 +93,28 @@ export const tankSpecFieldsSchema = z
 
 export type TankSpecFields = z.infer<typeof tankSpecFieldsSchema>;
 
+/**
+ * Keys handed out by `POST /v1/items/images`. Constraining the prefix keeps a
+ * client from attaching (and later deleting) a category image or an arbitrary
+ * object key through the item image field.
+ */
+const itemImageKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^items\//, 'must be an item image key');
+
+/**
+ * Keys handed out by `POST /v1/categories/images`.
+ */
+const categoryImageKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^categories\//, 'must be a category image key');
+
 /** The catalogue snapshot every consumer receives — `resolve` and the
  * item-management responses share it, so a caller needs one shape. */
 export const itemSnapshotSchema = z
@@ -155,7 +177,7 @@ export const itemCreateMessageSchema = z
     groupCode: z.string().trim().min(1).max(40).optional(),
     minStockLevel: quantity3Schema.optional(),
     allowNegative: z.boolean().optional(),
-    imageKey: z.string().trim().min(1).max(200).optional(),
+    imageKey: itemImageKeySchema.optional(),
     tankSpec: tankSpecFieldsSchema.optional(),
   })
   .strict()
@@ -217,7 +239,7 @@ export const itemUpdateMessageSchema = z
     groupCode: z.string().trim().min(1).max(40).nullable().optional(),
     minStockLevel: quantity3Schema.nullable().optional(),
     allowNegative: z.boolean().optional(),
-    imageKey: z.string().trim().min(1).max(200).nullable().optional(),
+    imageKey: itemImageKeySchema.nullable().optional(),
     /** `null` removes the specs (refused for a FINISHED_GOOD). */
     tankSpec: tankSpecFieldsSchema.nullable().optional(),
   })
@@ -424,14 +446,6 @@ export const categorySizesSchema = z
   .max(100);
 
 export type CategorySizes = z.infer<typeof categorySizesSchema>;
-
-/** Keys handed out by `POST /v1/categories/images`. */
-const categoryImageKeySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(200)
-  .regex(/^categories\//, 'must be a category image key');
 
 export const categorySnapshotSchema = z
   .object({

@@ -123,7 +123,13 @@ const createItemBodySchema = z
     groupCode: z.string().trim().min(1).max(40).optional(),
     minStockLevel: z.string().regex(/^\d{1,15}(\.\d{1,3})?$/).optional(),
     allowNegative: z.boolean().optional(),
-    imageKey: z.string().trim().min(1).max(200).optional(),
+    imageKey: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^items\//, 'must be an item image key')
+      .optional(),
     tankSpec: tankSpecFieldsSchema.optional(),
   })
   .strict()
