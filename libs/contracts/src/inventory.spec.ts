@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { adjustmentCreateMessageSchema, businessDateSchema } from './inventory.js';
+import {
+  adjustmentCreateMessageSchema,
+  businessDateSchema,
+  itemCreateMessageSchema,
+  itemUpdateMessageSchema,
+} from './inventory.js';
 
 /**
  * Stock movements are dated in the factory's calendar: `2026-02-31` is not a
@@ -30,5 +35,48 @@ describe('inventory business dates', () => {
     expect(
       result.error.issues.some((issue) => issue.path[0] === 'businessDate'),
     ).toBe(true);
+  });
+});
+
+describe('inventory image keys', () => {
+  const actor = { userId: '0190f0aa-0000-7000-8000-0000000000ee' };
+  const itemId = '0190f0aa-0000-7000-8000-0000000000a1';
+  const itemCreate = {
+    actor,
+    sku: 'RAW-1',
+    type: 'RAW_MATERIAL',
+    name: 'Raw material',
+    unitCode: 'KG',
+  };
+
+  it('accepts item-prefixed keys on create and update', () => {
+    expect(
+      itemCreateMessageSchema.safeParse({
+        ...itemCreate,
+        imageKey: 'items/kept.png',
+      }).success,
+    ).toBe(true);
+    expect(
+      itemUpdateMessageSchema.safeParse({
+        actor,
+        itemId,
+        imageKey: 'items/kept.png',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('refuses category and arbitrary keys on create and update', () => {
+    for (const imageKey of ['categories/kept.png', 'other/kept.png', '/kept.png']) {
+      expect(
+        itemCreateMessageSchema.safeParse({ ...itemCreate, imageKey }).success,
+      ).toBe(false);
+      expect(
+        itemUpdateMessageSchema.safeParse({
+          actor,
+          itemId,
+          imageKey,
+        }).success,
+      ).toBe(false);
+    }
   });
 });

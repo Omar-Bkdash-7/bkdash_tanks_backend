@@ -231,7 +231,7 @@ spec:
                       key: INVENTORY_DB_NAME
                 - name: DATABASE_URL
                   value: "postgresql://$(INVENTORY_DB_USER):$(INVENTORY_DB_PASSWORD)@postgres:5432/$(INVENTORY_DB_NAME)"
-                # --- orphaned item-image sweep (bkdash-infra, private MinIO) ---
+                # --- orphaned image sweep (items and categories; bkdash-infra, private MinIO) ---
                 - name: MINIO_ENDPOINT
                   value: "http://minio:9000"
                 - name: MINIO_ACCESS_KEY

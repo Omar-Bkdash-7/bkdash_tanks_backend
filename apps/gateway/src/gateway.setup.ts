@@ -333,7 +333,10 @@ const API_PREFIX = 'v1';
  * Every other route keeps a small limit so an anonymous caller cannot make
  * the gateway buffer and parse megabytes before the guards and throttler run.
  */
-const IMAGE_UPLOAD_PATHS = [`/${API_PREFIX}/items/images`, `/${API_PREFIX}/categories/images`];
+const IMAGE_UPLOAD_PATHS = [
+  `/${API_PREFIX}/items/images`,
+  `/${API_PREFIX}/categories/images`,
+];
 const IMAGE_UPLOAD_BODY_LIMIT = '8mb';
 const DEFAULT_BODY_LIMIT = '256kb';
 
@@ -373,8 +376,12 @@ export function configureGatewayApp(
     expressApp.set('trust proxy', trustProxyHops);
   }
 
-  // Helmet first so even a body-parser rejection (413) carries the headers.
+  // Helmet and CORS first so even a body-parser rejection (413) carries the
+  // security headers and, for an allowed browser origin, the CORS header.
   app.use(helmet());
+  if (cors.enabled) {
+    app.enableCors({ origin: cors.origins });
+  }
 
   // The route-scoped large parser must come BEFORE the small global one:
   // body-parser skips a request whose body was already parsed. Everything
@@ -383,10 +390,6 @@ export function configureGatewayApp(
   expressApp.use(IMAGE_UPLOAD_PATHS, json({ limit: IMAGE_UPLOAD_BODY_LIMIT }));
   expressApp.use(json({ limit: DEFAULT_BODY_LIMIT }));
   expressApp.use(urlencoded({ limit: DEFAULT_BODY_LIMIT, extended: true }));
-
-  if (cors.enabled) {
-    app.enableCors({ origin: cors.origins });
-  }
 
   app.setGlobalPrefix(API_PREFIX, {
     // `/metrics` is the M6.9 scrape endpoint: it lives outside the versioned

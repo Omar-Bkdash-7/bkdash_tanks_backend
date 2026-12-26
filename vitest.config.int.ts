@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
@@ -6,6 +6,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.int-spec.ts'],
+    exclude: [...configDefaults.exclude, '**/.tmp/**'],
     // Integration tests boot real containers with Testcontainers.
     testTimeout: 180_000,
     hookTimeout: 180_000,

@@ -244,13 +244,17 @@ otherwise:
   `nodePort: 80` and `nodePort: 8443`**. kind has no LoadBalancer
   implementation; the kind node publishes both entry points — `kind-config.yaml`
   maps host 8080 to node 80 and host 8443 to node 8443.
-- **HTTPRoute `bkdash`** — everything (`/`) arriving at the Gateway goes to the
-  `gateway` Service, split into a `read` rule (GET/HEAD, which carries the retry
-  policy) and a `write` rule (everything else, no retries), both setting the
+- **HTTPRoute `bkdash`** — the public surfaces (`/v1`, `/docs`, `/docs-json`,
+  `/health`) go to the `gateway` Service, split into a `read` rule (GET/HEAD,
+  which carries the retry policy) and a `write` rule (everything else, no
+  retries), both setting the security headers. `/metrics` is deliberately
+  unmatched, so Envoy answers 404 before the app.
+- **HTTPRoute `bkdash-media`** — GET/HEAD `/bkdash-item-images` goes straight
+  to MinIO for presigned image reads (items and categories), with the same
   security headers.
 - **HTTPRoute `bkdash-https-redirect`** — `bkdash.localtest.me` on port 80
   answers 308 to `https://…:8443`; every other host continues on plain HTTP.
-- **BackendTrafficPolicy `bkdash`** — a 30-second request timeout and a 1Mi
+- **BackendTrafficPolicy `bkdash`** — a 30-second request timeout and an 8Mi
   request body limit (413 above it) on the Gateway.
 - **BackendTrafficPolicy `bkdash-read-retry`** — two retries on 5xx/reset/
   connect-failure for the route's `read` rule only.

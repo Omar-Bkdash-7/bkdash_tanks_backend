@@ -44,7 +44,13 @@ class HttpSurfaceProbeController {
 
 const logger = createLogger({ level: 'silent' });
 
-async function buildApp(options: GatewayHttpOptions = {}): Promise<INestApplication> {
+async function buildApp(
+  options: GatewayHttpOptions = {},
+  cors: { enabled: boolean; origins: string[] } = {
+    enabled: false,
+    origins: [],
+  },
+): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     controllers: [HttpSurfaceProbeController],
   }).compile();
@@ -52,7 +58,7 @@ async function buildApp(options: GatewayHttpOptions = {}): Promise<INestApplicat
   // limits under test are exactly the ones configureGatewayApp registers.
   const app = moduleRef.createNestApplication({ bodyParser: false });
   app.useGlobalFilters(new AllExceptionsFilter(logger));
-  configureGatewayApp(app, { enabled: false, origins: [] }, options);
+  configureGatewayApp(app, cors, options);
   await app.init();
   return app;
 }
@@ -63,7 +69,10 @@ describe('gateway HTTP surface (unit): proxy trust and body limits', () => {
 
   beforeAll(async () => {
     directApp = await buildApp();
-    proxiedApp = await buildApp({ trustProxyHops: 1 });
+    proxiedApp = await buildApp(
+      { trustProxyHops: 1 },
+      { enabled: true, origins: ['https://client.example'] },
+    );
   });
 
   afterAll(async () => {
@@ -84,14 +93,20 @@ describe('gateway HTTP surface (unit): proxy trust and body limits', () => {
       expect(uploaded.body).toEqual({ bytes: 7_000_000 });
     }
 
-    const rejected = await request(proxiedApp.getHttpServer()).post('/v1/probe').send(large);
+    const rejected = await request(proxiedApp.getHttpServer())
+      .post('/v1/probe')
+      .set('Origin', 'https://client.example')
+      .send(large);
     expect(rejected.status).toBe(413);
     // The parser error still passes through the global filter envelope and
-    // carries the helmet headers applied before parsing.
+    // carries the helmet and CORS headers applied before parsing.
     expect(rejected.headers['content-type']).toContain('application/json');
     expect(rejected.body).toMatchObject({ code: 'HTTP_413' });
     expect(rejected.body.correlationId).toEqual(expect.any(String));
     expect(rejected.headers['x-content-type-options']).toBe('nosniff');
+    expect(rejected.headers['access-control-allow-origin']).toBe(
+      'https://client.example',
+    );
     expect(rejected.headers['x-powered-by']).toBeUndefined();
   });
 
