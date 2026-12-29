@@ -218,6 +218,7 @@ ports and bucket name (`MINIO_PORT`, `MINIO_CONSOLE_PORT`, `MINIO_ACCESS_KEY`,
 | `AUTH_OTP_PEPPER` / JWT variable missing | Required app secret is unset | Set it in `deploy/compose/.env` |
 | Mailpit empty | Notification not running or SMTP mode active | Check logs; unset SMTP credentials for Mailpit mode |
 | Init script did not run | Data volume already exists | `npm run infra:reset`, then start again |
+| Postgres exits 127 with `Are you trying to mount a directory onto a file` | Docker Desktop kept a stale single-file bind mount for `init-postgres.sh` across a restart | Recreate only Postgres: `docker compose --profile apps up -d --force-recreate --no-deps postgres`. The named data volume is kept. Auth then reports `Can't reach database server at postgres` and the gateway answers 502 on `/v1/auth/refresh` until the database is reachable again |
 
 ## Production notes
 
