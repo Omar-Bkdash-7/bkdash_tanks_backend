@@ -944,6 +944,7 @@ describe('gateway sales routes (e2e)', () => {
     // which field it was instead of having it silently dropped (P0.5).
     for (const field of [
       'fxRate',
+      'conversionRate',
       'orderDate',
       'discountAmount',
       'taxAmount',

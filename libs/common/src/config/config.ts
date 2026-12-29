@@ -37,6 +37,17 @@ export interface AppConfig {
     defaultLimit: number;
     maxLimit: number;
   };
+  /**
+   * Automatic USD→SYP market-rate import (finance service). Optional so the
+   * test fixtures that build an AppConfig literal keep their old shape; a
+   * missing block means the importer is off (the manual rates screen still
+   * works).
+   */
+  exchangeRateImport?: {
+    enabled: boolean;
+    url: string;
+    intervalSeconds: number;
+  };
 }
 
 export function isValidTimeZone(tz: string): boolean {
@@ -134,6 +145,23 @@ export const envSchema = z
       .max(200)
       .default(200)
       .describe('Hard cap on a list route page size (1-200)'),
+    EXCHANGE_RATE_IMPORT_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .describe(
+        'Finance periodically imports the USD→SYP parallel-market rate (true/false)',
+      ),
+    EXCHANGE_RATE_IMPORT_URL: z
+      .url()
+      .default('https://sse.sp-today.com/snapshot')
+      .describe('Keyless market-rate snapshot API read by finance'),
+    EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(30)
+      .max(86_400)
+      .default(300)
+      .describe('Seconds between two automatic exchange-rate imports (30-86400)'),
   })
   .refine((env) => env.BASE_CURRENCY !== env.SECONDARY_CURRENCY, {
     message: 'BASE_CURRENCY and SECONDARY_CURRENCY must differ',
@@ -184,6 +212,11 @@ export function loadConfig(
     pagination: {
       defaultLimit: env2.PAGINATION_DEFAULT_LIMIT,
       maxLimit: env2.PAGINATION_MAX_LIMIT,
+    },
+    exchangeRateImport: {
+      enabled: env2.EXCHANGE_RATE_IMPORT_ENABLED === 'true',
+      url: env2.EXCHANGE_RATE_IMPORT_URL,
+      intervalSeconds: env2.EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS,
     },
   } satisfies AppConfig);
 }

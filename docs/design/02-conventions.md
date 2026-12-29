@@ -27,7 +27,7 @@ BASE is used for reports, stock and cost. SECONDARY is used on invoices and paym
 3. A payment has two sides: what was handed over (`tenderCurrency`, `tenderAmount`, `fxRate`, `baseAmount`) and what was settled from the debt (`settleCurrency`, `settleAmount`). When both currencies are equal the two amounts are equal.
 4. Allocation of a payment to invoices happens in the settle currency only. An amount is never allocated to an invoice in another currency.
 5. The default exchange rate comes from `finance` (`exchange_rates`) through the gateway. The user may override it because the agreed rate can differ. The service rejects a value <= 0 and warns when it is far from the official rate.
-6. Stock and cost are in BASE only. Price lists hold one price per (item, currency), so there is no conversion when pricing.
+6. Stock and cost are in BASE only. Price lists hold one price per (item, currency, minQty). When an item has no tier in the requested currency, a tier in the other configured currency is converted with the current official rate (ROUND_HALF_UP at the target currency's decimals); an explicit tier in the requested currency always wins, and a missing rate leaves the item `no_price` rather than inventing a price.
 
 Worked example: an invoice of 1000 SECONDARY at `fxRate` 15000. The customer pays 7,500,000 BASE. The payment has tender = 7,500,000 BASE and settle = 500 SECONDARY, so 500 SECONDARY remain due.
 

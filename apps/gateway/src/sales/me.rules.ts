@@ -91,6 +91,7 @@ export function assertOrderable(customer: Pick<CustomerSnapshot, 'status'>): voi
  */
 const CUSTOMER_FORBIDDEN_ORDER_FIELDS = [
   'fxRate',
+  'conversionRate',
   'orderDate',
   'discountAmount',
   'taxAmount',

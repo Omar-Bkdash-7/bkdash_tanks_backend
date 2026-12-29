@@ -114,6 +114,9 @@ export class CashSaleService {
         : { customerPhone: message.customerPhone }),
       currency: message.currency,
       ...(message.fxRate === undefined ? {} : { fxRate: message.fxRate }),
+      ...(message.conversionRate === undefined
+        ? {}
+        : { conversionRate: message.conversionRate }),
       ...(message.invoiceDate === undefined
         ? {}
         : { invoiceDate: message.invoiceDate }),

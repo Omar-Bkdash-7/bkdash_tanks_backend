@@ -27,10 +27,19 @@ export class ExchangeRateCache {
     this.rates.set(currency, rate);
   }
 
+  /**
+   * `BASE per one unit of currency` as the exact decimal string finance stored;
+   * the base currency is worth one of itself. Pricing and conversion read this
+   * form so no binary float ever touches a money calculation.
+   */
+  exact(currency: string): string | undefined {
+    if (this.baseCurrency === currency) return '1';
+    return this.rates.get(currency);
+  }
+
   /** `BASE per one unit of currency`; the base currency is worth one of itself. */
   official(currency: string): number | undefined {
-    if (this.baseCurrency === currency) return 1;
-    const rate = this.rates.get(currency);
+    const rate = this.exact(currency);
     return rate === undefined ? undefined : Number(rate);
   }
 

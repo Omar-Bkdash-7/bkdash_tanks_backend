@@ -2,6 +2,7 @@ import type { CatalogItem, CatalogItemsMessage, CatalogItemsResponse } from '@bk
 import { configuredCurrencies } from '../money/currencies.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import { convertPriceAmount } from './currency-conversion.js';
 
 type PriceListItemRow = Prisma.PriceListItemGetPayload<object>;
 
@@ -16,8 +17,14 @@ type PriceListItemRow = Prisma.PriceListItemGetPayload<object>;
  *   the quantity the customer chooses; `unitPrice` is the lowest tier (one
  *   unit);
  * - a currency switch never hides an item: when the requested currency has no
- *   price row for an item, the item keeps its price in the deployment's base
- *   currency (or its first priced currency) and stays visible;
+ *   price row for an item, the item's tiers are converted from the other
+ *   configured currency with the current official rate (ROUND_HALF_UP at the
+ *   requested currency's decimals), so both currency selections show the same
+ *   items priced in the selected currency; when no rate is known yet (or no
+ *   convertible row exists) it keeps its price in the deployment's base
+ *   currency (or its first priced currency) instead of guessing;
+ * - an explicit price row in the requested currency always wins over a
+ *   conversion, so a list can override the derived price for either currency;
  * - availability is NOT here. Stock lives in inventory (05-inventory.md), and
  *   the gateway joins the two answers when it serves `/v1/me/catalog`
  *   (ADR-057). A balance copied into sales would be a second ledger wearing a
@@ -86,7 +93,7 @@ export class CatalogService {
     const items =
       message.currency === undefined
         ? this.groupByItemAndCurrency(rows)
-        : this.groupByItemForCurrency(rows, message.currency);
+        : this.groupByItemForCurrency(rows, message.currency, message.conversionRate);
     return {
       ok: true,
       customerId: customer.id,
@@ -122,11 +129,17 @@ export class CatalogService {
   }
 
   /**
-   * One entry per item in the requested currency; an item not priced in that
-   * currency keeps its base-currency row (or its first priced currency) so a
-   * currency switch cannot hide it.
+   * One entry per item in the requested currency: explicit rows in that
+   * currency win, otherwise the other configured currency's rows are
+   * converted with `conversionRate`. Without a rate (or without a convertible
+   * row) the item keeps its base-currency row (or its first priced currency)
+   * so a currency switch still cannot hide it.
    */
-  private groupByItemForCurrency(rows: readonly PriceListItemRow[], wanted: string): CatalogItem[] {
+  private groupByItemForCurrency(
+    rows: readonly PriceListItemRow[],
+    wanted: string,
+    conversionRate: string | undefined,
+  ): CatalogItem[] {
     const byItemId = new Map<string, PriceListItemRow[]>();
     for (const row of rows) {
       const group = byItemId.get(row.itemId);
@@ -137,30 +150,98 @@ export class CatalogService {
       }
     }
 
-    const base = configuredCurrencies()?.base;
+    const configured = configuredCurrencies();
+    const base = configured?.base;
     const items: CatalogItem[] = [];
     for (const itemRows of byItemId.values()) {
+      const explicit = itemRows.filter((row) => row.currency === wanted);
+      if (explicit.length > 0) {
+        items.push(catalogItemOf(explicit, wanted));
+        continue;
+      }
+
+      const converted = this.convertRows(itemRows, wanted, conversionRate);
+      if (converted !== null) {
+        items.push(converted);
+        continue;
+      }
+
       const chosen =
-        itemRows.find((row) => row.currency === wanted)?.currency ??
         (base === undefined
           ? undefined
           : itemRows.find((row) => row.currency === base)?.currency) ??
         itemRows[0]!.currency;
       const matching = itemRows.filter((row) => row.currency === chosen);
-      const tiers = matching.map((row) => ({
-        minQty: row.minQty.toString(),
-        unitPrice: row.unitPrice.toString(),
-      }));
-      const first = matching[0]!;
-      items.push({
-        itemId: first.itemId,
-        itemSku: first.itemSku,
-        itemName: first.itemName,
-        currency: chosen,
-        unitPrice: tiers[0]!.unitPrice,
-        tiers,
-      });
+      items.push(catalogItemOf(matching, chosen));
     }
     return items;
   }
+
+  /**
+   * Converts the other configured currency's rows into `wanted`. Only the
+   * opposite currency of the two-currency pair can be converted (a third
+   * currency like EUR has no rate), and every tier must convert or the item
+   * falls back to keeping its source row instead of half-converting.
+   */
+  private convertRows(
+    itemRows: readonly PriceListItemRow[],
+    wanted: string,
+    conversionRate: string | undefined,
+  ): CatalogItem | null {
+    const configured = configuredCurrencies();
+    if (configured === null || conversionRate === undefined) {
+      return null;
+    }
+    const source =
+      wanted === configured.base
+        ? configured.secondary
+        : wanted === configured.secondary
+          ? configured.base
+          : null;
+    if (source === null) {
+      return null;
+    }
+    const matching = itemRows.filter((row) => row.currency === source);
+    if (matching.length === 0) {
+      return null;
+    }
+    const tiers: Array<{ minQty: string; unitPrice: string }> = [];
+    for (const row of matching) {
+      const unitPrice = convertPriceAmount(
+        row.unitPrice.toString(),
+        source,
+        wanted,
+        conversionRate,
+      );
+      if (unitPrice === null) {
+        return null;
+      }
+      tiers.push({ minQty: row.minQty.toString(), unitPrice });
+    }
+    const first = matching[0]!;
+    return {
+      itemId: first.itemId,
+      itemSku: first.itemSku,
+      itemName: first.itemName,
+      currency: wanted,
+      unitPrice: tiers[0]!.unitPrice,
+      tiers,
+    };
+  }
+}
+
+function catalogItemOf(rows: readonly PriceListItemRow[], currency: string): CatalogItem {
+  const first = rows[0]!;
+  const tiers = rows.map((row) => ({
+    minQty: row.minQty.toString(),
+    unitPrice: row.unitPrice.toString(),
+  }));
+  return {
+    itemId: first.itemId,
+    itemSku: first.itemSku,
+    itemName: first.itemName,
+    currency,
+    unitPrice: tiers[0]!.unitPrice,
+    tiers,
+  };
 }

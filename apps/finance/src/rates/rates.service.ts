@@ -14,6 +14,7 @@ import {
   makeEventEnvelope,
   newEventId,
 } from '@bkdash/contracts';
+import { Decimal } from 'decimal.js';
 import type { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -58,19 +59,81 @@ export class RatesService {
       return { ok: false, reason: 'base_currency' };
     }
 
+    const now = this.now();
     const effectiveAt =
-      message.effectiveAt === undefined
-        ? this.now()
-        : new Date(message.effectiveAt);
+      message.effectiveAt === undefined ? now : new Date(message.effectiveAt);
 
-    const row = await this.prisma.$transaction(async (tx) => {
+    const row = await this.record({
+      currency: message.currency,
+      rate: message.rate,
+      effectiveAt,
+      source: 'MANUAL',
+      actorId: message.actor.userId,
+      occurredAt: now,
+    });
+
+    return { ok: true, rate: toSnapshot(row) };
+  }
+
+  /**
+   * Imports one fetched market rate. Unlike a manual entry, an unchanged rate
+   * is a no-op: the importer polls on a schedule and must not fill the log
+   * (or publish an event) when the market did not move. A new value is
+   * recorded as `IMPORTED` and publishes `finance.exchange-rate.updated.v1`
+   * from the same transaction, so the gateway cache and pricing follow it.
+   */
+  async importRate(input: {
+    currency: string;
+    rate: string;
+    actorId: string;
+    effectiveAt?: Date;
+  }): Promise<{ changed: boolean; rate: ExchangeRateSnapshot }> {
+    if (input.currency === this.baseCurrency) {
+      throw new Error(
+        `finance: the base currency ${this.baseCurrency} has no exchange rate`,
+      );
+    }
+    const now = this.now();
+    const effectiveAt = input.effectiveAt ?? now;
+    const latest = await this.prisma.exchangeRate.findFirst({
+      where: { currency: input.currency, effectiveAt: { lte: effectiveAt } },
+      orderBy: [{ effectiveAt: 'desc' }, { id: 'desc' }],
+    });
+    if (
+      latest !== null &&
+      new Decimal(latest.rate.toString()).eq(new Decimal(input.rate))
+    ) {
+      return { changed: false, rate: toSnapshot(latest) };
+    }
+
+    const created = await this.record({
+      currency: input.currency,
+      rate: input.rate,
+      effectiveAt,
+      source: 'IMPORTED',
+      actorId: input.actorId,
+      occurredAt: now,
+    });
+    return { changed: true, rate: toSnapshot(created) };
+  }
+
+  /** Writes the rate row and its outbox event in one transaction. */
+  private async record(input: {
+    currency: string;
+    rate: string;
+    effectiveAt: Date;
+    source: 'MANUAL' | 'IMPORTED';
+    actorId: string;
+    occurredAt: Date;
+  }): Promise<RateRow> {
+    return this.prisma.$transaction(async (tx) => {
       const created = await tx.exchangeRate.create({
         data: {
-          currency: message.currency,
-          rate: message.rate,
-          effectiveAt,
-          source: 'MANUAL',
-          createdBy: message.actor.userId,
+          currency: input.currency,
+          rate: input.rate,
+          effectiveAt: input.effectiveAt,
+          source: input.source,
+          createdBy: input.actorId,
         },
       });
 
@@ -80,9 +143,9 @@ export class RatesService {
           type: FINANCE_EXCHANGE_RATE_UPDATED_EVENT,
           version: 1,
           producer: 'finance',
-          occurredAt: this.now().toISOString(),
+          occurredAt: input.occurredAt.toISOString(),
           correlationId: newEventId(),
-          actor: { userId: message.actor.userId },
+          actor: { userId: input.actorId },
           data: {
             currency: created.currency,
             rate: created.rate.toString(),
@@ -94,8 +157,6 @@ export class RatesService {
 
       return created;
     });
-
-    return { ok: true, rate: toSnapshot(row) };
   }
 
   /**

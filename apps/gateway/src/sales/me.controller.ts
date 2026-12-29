@@ -81,10 +81,12 @@ import {
   type SalesStatementResponse,
 } from '@bkdash/contracts';
 import type { Request } from 'express';
+import { CONFIG, type AppConfig } from '@bkdash/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { assertClaim } from '../auth/claim-checks.js';
-import { AUTH_RPC, DOMAIN_RPC } from '../tokens.js';
+import { AUTH_RPC, DOMAIN_RPC, EXCHANGE_RATES } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
+import type { ExchangeRateCache } from '../finance/exchange-rates.js';
 import type { AuthRpcPort } from '../identity/auth-rpc.port.js';
 import { actorOf, requestContext } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
@@ -108,6 +110,7 @@ import {
   requireCustomer,
   type Provisioning,
 } from './me.rules.js';
+import { conversionRateOf, defaultDocumentFxRate } from './pricing-rates.js';
 
 /**
  * The customer app (M4.11): `/v1/me/*`.
@@ -156,6 +159,8 @@ export class MeController {
   constructor(
     @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
     @Inject(AUTH_RPC) private readonly auth: AuthRpcPort,
+    @Inject(EXCHANGE_RATES) private readonly exchangeRates: ExchangeRateCache,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
   /**
@@ -402,9 +407,11 @@ export class MeController {
     required: false,
     schema: { type: 'string', example: 'SYP' },
     description:
-      'Preferred currency. An item without a price row in it falls back to ' +
-      'the base currency (or its first priced currency); each item carries ' +
-      'the currency it is priced in.',
+      'Preferred currency. An item without a price row in it is converted ' +
+      'from the other configured currency at the current official rate, so ' +
+      'both selections show the same items priced in the selected currency; ' +
+      'without a rate it falls back to the base currency (or its first priced ' +
+      'currency). Each item carries the currency it is priced in.',
   })
   @ApiQuery({
     name: 'search',
@@ -464,9 +471,11 @@ export class MeController {
     offset: number;
   }> {
     const customer = await this.account(claims);
+    const conversionRate = conversionRateOf(this.exchangeRates, this.config);
     const payload: CatalogItemsMessage = {
       ...query,
       customerId: customer.customerId,
+      ...(conversionRate === undefined ? {} : { conversionRate }),
     };
     const catalog = await this.rpc.call<CatalogItemsResponse>({
       queue: SALES_CATALOG_ITEMS_RPC,
@@ -602,11 +611,19 @@ export class MeController {
     if (body.lines.some((line) => line.unitPrice !== undefined)) {
       assertClaim(claims, 'sales:override-price', 'a manual line price');
     }
+    const conversionRate = conversionRateOf(this.exchangeRates, this.config);
+    const fxRate = defaultDocumentFxRate(
+      this.exchangeRates,
+      this.config,
+      body.currency,
+    );
     const payload: OrderCreateMessage = {
       ...body,
       source: 'CUSTOMER_APP',
       customerId: customer.customerId,
       actor: actorOf(claims),
+      ...(fxRate === undefined ? {} : { fxRate }),
+      ...(conversionRate === undefined ? {} : { conversionRate }),
       ...(key === undefined ? {} : { idempotencyKey: key }),
     };
     const response = await this.rpc.call<OrderCreateResponse>({

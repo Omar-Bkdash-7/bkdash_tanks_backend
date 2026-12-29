@@ -62,6 +62,18 @@ spec:
               value: "USD"
             - name: FACTORY_TIMEZONE
               value: "Asia/Damascus"
+            # --- exchange-rate import: finance polls the keyless SP-Today
+            # parallel-market snapshot for the USD→SYP sell rate every 300 s
+            # and records a change as an IMPORTED rate (one outbox event in the
+            # same transaction). `false` falls back to manual entries on the
+            # finance rates screen. The finance pod's TCP 443 egress is allowed
+            # by `allow-finance-exchange-rate-egress` in network-policies.yaml.
+            - name: EXCHANGE_RATE_IMPORT_ENABLED
+              value: "true"
+            - name: EXCHANGE_RATE_IMPORT_URL
+              value: "https://sse.sp-today.com/snapshot"
+            - name: EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS
+              value: "300"
             # --- database (bkdash-db): M5.10 composes it from the same triple
             # the migrate-finance Job reads, exactly as the hr and ledger
             # services do. One password, one key, one place to rotate it.

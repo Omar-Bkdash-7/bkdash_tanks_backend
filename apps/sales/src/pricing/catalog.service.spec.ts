@@ -236,6 +236,205 @@ describe('CatalogService', () => {
     });
   });
 
+  it('converts base-currency tiers into USD for every item at the official rate', async () => {
+    const { service } = serviceWith([
+      priceRow({
+        itemId: ITEM_1,
+        itemSku: 'CEM-50',
+        itemName: 'Cement 50 kg',
+        currency: 'SYP',
+        minQty: '1',
+        unitPrice: '14250',
+      }),
+      priceRow({
+        itemId: ITEM_1,
+        itemSku: 'CEM-50',
+        itemName: 'Cement 50 kg',
+        currency: 'SYP',
+        minQty: '10',
+        unitPrice: '13500',
+      }),
+      priceRow({
+        itemId: ITEM_2,
+        itemSku: 'PAINT-1',
+        itemName: 'Paint',
+        currency: 'SYP',
+        minQty: '1',
+        unitPrice: '28500',
+      }),
+    ]);
+
+    const response = await service.items(
+      message({ currency: 'USD', conversionRate: '14250' }),
+    );
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    expect(response.items).toHaveLength(2);
+    expect(
+      response.items.map((item) => ({
+        id: item.itemId,
+        currency: item.currency,
+        unitPrice: item.unitPrice,
+        tiers: item.tiers,
+      })),
+    ).toEqual([
+      {
+        id: ITEM_1,
+        currency: 'USD',
+        unitPrice: '1.00',
+        tiers: [
+          { minQty: '1', unitPrice: '1.00' },
+          { minQty: '10', unitPrice: '0.95' },
+        ],
+      },
+      {
+        id: ITEM_2,
+        currency: 'USD',
+        unitPrice: '2.00',
+        tiers: [{ minQty: '1', unitPrice: '2.00' }],
+      },
+    ]);
+  });
+
+  it('converts USD tiers into SYP for every item at the official rate', async () => {
+    const { service } = serviceWith([
+      priceRow({
+        itemId: ITEM_1,
+        itemSku: 'CEM-50',
+        itemName: 'Cement 50 kg',
+        currency: 'USD',
+        minQty: '1',
+        unitPrice: '1.25',
+      }),
+      priceRow({
+        itemId: ITEM_2,
+        itemSku: 'PAINT-1',
+        itemName: 'Paint',
+        currency: 'USD',
+        minQty: '1',
+        unitPrice: '2.00',
+      }),
+    ]);
+
+    const response = await service.items(
+      message({ currency: 'SYP', conversionRate: '14250' }),
+    );
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    expect(
+      response.items.map((item) => ({
+        id: item.itemId,
+        currency: item.currency,
+        unitPrice: item.unitPrice,
+      })),
+    ).toEqual([
+      { id: ITEM_1, currency: 'SYP', unitPrice: '17813' },
+      { id: ITEM_2, currency: 'SYP', unitPrice: '28500' },
+    ]);
+  });
+
+  it('shows the same item set in both currencies when a conversion rate exists', async () => {
+    const rows = [
+      priceRow({
+        itemId: ITEM_1,
+        itemSku: 'A',
+        itemName: 'Alpha',
+        currency: 'SYP',
+        minQty: '1',
+        unitPrice: '14250',
+      }),
+      priceRow({
+        itemId: ITEM_2,
+        itemSku: 'B',
+        itemName: 'Beta',
+        currency: 'USD',
+        minQty: '1',
+        unitPrice: '2',
+      }),
+      priceRow({
+        itemId: ITEM_3,
+        itemSku: 'C',
+        itemName: 'Gamma',
+        currency: 'SYP',
+        minQty: '1',
+        unitPrice: '28500',
+      }),
+    ];
+    const { service } = serviceWith(rows);
+
+    const syp = await service.items(
+      message({ currency: 'SYP', conversionRate: '14250' }),
+    );
+    const usd = await service.items(
+      message({ currency: 'USD', conversionRate: '14250' }),
+    );
+
+    expect(syp.ok && usd.ok).toBe(true);
+    if (!syp.ok || !usd.ok) return;
+    expect(syp.total).toBe(3);
+    expect(usd.total).toBe(3);
+    expect(syp.items.map((item) => item.itemId)).toEqual([
+      ITEM_1,
+      ITEM_2,
+      ITEM_3,
+    ]);
+    expect(usd.items.map((item) => item.itemId)).toEqual([
+      ITEM_1,
+      ITEM_2,
+      ITEM_3,
+    ]);
+    expect(syp.items.map((item) => item.currency)).toEqual([
+      'SYP',
+      'SYP',
+      'SYP',
+    ]);
+    expect(usd.items.map((item) => item.currency)).toEqual([
+      'USD',
+      'USD',
+      'USD',
+    ]);
+  });
+
+  it('keeps an explicit requested-currency row ahead of conversion', async () => {
+    const { service } = serviceWith([
+      priceRow({ currency: 'SYP', minQty: '1', unitPrice: '14250' }),
+      priceRow({ currency: 'USD', minQty: '1', unitPrice: '11' }),
+    ]);
+
+    const response = await service.items(
+      message({ currency: 'USD', conversionRate: '14250' }),
+    );
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    expect(response.items).toEqual([
+      expect.objectContaining({
+        currency: 'USD',
+        unitPrice: '11',
+        tiers: [{ minQty: '1', unitPrice: '11' }],
+      }),
+    ]);
+  });
+
+  it('does not convert a third currency even when a rate is supplied', async () => {
+    const { service } = serviceWith([
+      priceRow({ currency: 'EUR', minQty: '1', unitPrice: '4' }),
+    ]);
+
+    const response = await service.items(
+      message({ currency: 'USD', conversionRate: '14250' }),
+    );
+
+    expect(response.ok).toBe(true);
+    if (!response.ok) return;
+    expect(response.items[0]).toMatchObject({
+      currency: 'EUR',
+      unitPrice: '4',
+    });
+  });
+
   it('returns one row per item and currency when no currency is requested', async () => {
     const { service, findMany } = serviceWith([
       priceRow({ currency: 'SYP', minQty: '1', unitPrice: '9000' }),
