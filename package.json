@@ -68,7 +68,7 @@
     "ioredis": "^5.11.1",
     "jose": "^6.3.1",
     "libphonenumber-js": "^1.13.19",
-    "nodemailer": "^10.6.8",
+    "nodemailer": "^11.2.1",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "prom-client": "^15.1.3",
