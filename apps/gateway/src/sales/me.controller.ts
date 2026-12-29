@@ -401,7 +401,10 @@ export class MeController {
     name: 'currency',
     required: false,
     schema: { type: 'string', example: 'SYP' },
-    description: 'Only rows of this currency.',
+    description:
+      'Preferred currency. An item without a price row in it falls back to ' +
+      'the base currency (or its first priced currency); each item carries ' +
+      'the currency it is priced in.',
   })
   @ApiQuery({
     name: 'search',

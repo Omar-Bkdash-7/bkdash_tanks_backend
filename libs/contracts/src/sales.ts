@@ -2453,6 +2453,10 @@ export type CatalogItem = z.infer<typeof catalogItemSchema>;
 export const catalogItemsMessageSchema = z
   .object({
     customerId: z.uuid(),
+    /**
+     * Preferred currency; an item without a row in it falls back to the
+     * deployment's base currency (or its first priced currency).
+     */
     currency: salesCurrencySchema.optional(),
     /** Matches the SKU or the name. */
     search: z.string().trim().min(1).max(120).optional(),
