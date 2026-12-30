@@ -216,7 +216,11 @@ services:
   # The migration job runs FIRST and to completion: Prisma's CLI is a
   # devDependency, so the slim runtime image cannot apply migrations — this
   # job builds the `migrate` stage and replays the committed migrations of
-  # both ledger services through the repo's own loop script.
+  # every domain service through the repo's own loop script. The domain
+  # services that run from source share these databases, so migrating all
+  # eight keeps their schemas (and seeds) current even though only auth,
+  # notification and the gateway run as containers here. The template app
+  # (`bkdash`) is intentionally not listed: it is not one of the eight.
   apps-migrate:
     profiles: ["apps"]
     build:
@@ -227,14 +231,220 @@ services:
     container_name: bkdash-migrate
     restart: "no"
     command:
-      ["node", "scripts/prisma-loop.mjs", "migrate-deploy", "auth", "notification"]
+      [
+        "node",
+        "scripts/prisma-loop.mjs",
+        "migrate-deploy",
+        "auth",
+        "inventory",
+        "notification",
+        "procurement",
+        "production",
+        "sales",
+        "hr",
+        "finance",
+      ]
     environment:
       # The loop script maps <SVC>_DATABASE_URL onto the DATABASE_URL the
       # per-app prisma.config.ts reads (scripts/prisma-loop.mjs).
       AUTH_DATABASE_URL: postgresql://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
+      INVENTORY_DATABASE_URL: postgresql://${INVENTORY_DB_USER}:${INVENTORY_DB_PASSWORD}@postgres:5432/${INVENTORY_DB_NAME}
       NOTIFICATION_DATABASE_URL: postgresql://${NOTIFICATION_DB_USER}:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${NOTIFICATION_DB_NAME}
+      PROCUREMENT_DATABASE_URL: postgresql://${PROCUREMENT_DB_USER}:${PROCUREMENT_DB_PASSWORD}@postgres:5432/${PROCUREMENT_DB_NAME}
+      PRODUCTION_DATABASE_URL: postgresql://${PRODUCTION_DB_USER}:${PRODUCTION_DB_PASSWORD}@postgres:5432/${PRODUCTION_DB_NAME}
+      SALES_DATABASE_URL: postgresql://${SALES_DB_USER}:${SALES_DB_PASSWORD}@postgres:5432/${SALES_DB_NAME}
+      HR_DATABASE_URL: postgresql://${HR_DB_USER}:${HR_DB_PASSWORD}@postgres:5432/${HR_DB_NAME}
+      FINANCE_DATABASE_URL: postgresql://${FINANCE_DB_USER}:${FINANCE_DB_PASSWORD}@postgres:5432/${FINANCE_DB_NAME}
     depends_on:
       postgres:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  # ============================================
+  # Domain services (profile `apps`)
+  # ============================================
+  # The gateway talks to these six services over RabbitMQ. They must run
+  # beside auth/notification/gateway; otherwise the gateway has no worker for
+  # the domain queues and every list/detail request ends in a timeout or 502.
+  # Each service mirrors the local runtime environment and shares the same
+  # Dockerfile (one SERVICE build argument).
+  inventory:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: inventory
+    image: bkdash/inventory:local
+    container_name: bkdash-inventory
+    restart: unless-stopped
+    # Optional Supabase key pair lives in the repo-root .env; when absent the
+    # inventory service falls back to the MinIO service in this stack.
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${INVENTORY_DB_USER}:${INVENTORY_DB_PASSWORD}@postgres:5432/${INVENTORY_DB_NAME}
+      INVENTORY_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-bkdash-item-images}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  procurement:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: procurement
+    image: bkdash/procurement:local
+    container_name: bkdash-procurement
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${PROCUREMENT_DB_USER}:${PROCUREMENT_DB_PASSWORD}@postgres:5432/${PROCUREMENT_DB_NAME}
+      PROCUREMENT_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  production:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: production
+    image: bkdash/production:local
+    container_name: bkdash-production
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${PRODUCTION_DB_USER}:${PRODUCTION_DB_PASSWORD}@postgres:5432/${PRODUCTION_DB_NAME}
+      PRODUCTION_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  sales:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: sales
+    image: bkdash/sales:local
+    container_name: bkdash-sales
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${SALES_DB_USER}:${SALES_DB_PASSWORD}@postgres:5432/${SALES_DB_NAME}
+      SALES_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  hr:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: hr
+    image: bkdash/hr:local
+    container_name: bkdash-hr
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${HR_DB_USER}:${HR_DB_PASSWORD}@postgres:5432/${HR_DB_NAME}
+      HR_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - bkdash-network
+
+  finance:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: finance
+    image: bkdash/finance:local
+    container_name: bkdash-finance
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BASE_CURRENCY: ${BASE_CURRENCY:-SYP}
+      SECONDARY_CURRENCY: ${SECONDARY_CURRENCY:-USD}
+      FACTORY_TIMEZONE: ${FACTORY_TIMEZONE:-Asia/Damascus}
+      DATABASE_URL: postgresql://${FINANCE_DB_USER}:${FINANCE_DB_PASSWORD}@postgres:5432/${FINANCE_DB_NAME}
+      FINANCE_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-admin}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      apps-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - bkdash-network
@@ -364,6 +574,18 @@ services:
       auth:
         condition: service_healthy
       notification:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      procurement:
+        condition: service_healthy
+      production:
+        condition: service_healthy
+      sales:
+        condition: service_healthy
+      hr:
+        condition: service_healthy
+      finance:
         condition: service_healthy
       redis:
         condition: service_healthy

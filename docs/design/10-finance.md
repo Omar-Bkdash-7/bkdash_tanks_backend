@@ -112,7 +112,7 @@ A transfer between two accounts of different currencies is a currency exchange. 
 | createdBy | uuid | |
 | createdAt | ts | |
 
-Index (currency, effectiveAt DESC). The current rate is the latest row with `effectiveAt` <= now. Every new row publishes `finance.exchange-rate.updated`.
+Index (currency, effectiveAt DESC). The current rate is the latest row with `effectiveAt` <= now. Every new row publishes `finance.exchange-rate.updated`. Finance also polls the keyless SP-Today parallel-market snapshot (`data.currencies["USD:damascus"].sell`) every `EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS` (default 300 s): a changed USD rate is recorded as `IMPORTED` with the system actor and the same outbox event, an unchanged rate is skipped, and any fetch or payload failure leaves the last recorded rate (manual or imported) in force. `EXCHANGE_RATE_IMPORT_ENABLED=false` disables the poller and keeps manual entries working.
 
 ### `daily_metrics` (event projection)
 

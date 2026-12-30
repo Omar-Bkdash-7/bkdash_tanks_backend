@@ -671,6 +671,8 @@ wire, the reference Arabic translation for the app, and the situation.
 |---|---|---|---|---|
 | `unknown_unit` | 422 | Unknown unit | وحدة غير معروفة | |
 | `unknown_category` | 422 | Unknown category | فئة غير معروفة | |
+| `unit_not_allowed` | 422 | The unit is not set for this item type | الوحدة غير محددة لنوع الصنف | The unit's `itemTypes` does not include the item's type. |
+| `category_not_allowed` | 422 | The category is not set for this item type | الفئة غير محددة لنوع الصنف | The category's `itemType` is another item type. |
 | `unknown_item` | 422 | Unknown item | صنف غير معروف | |
 | `unknown_worker` | 422 | Unknown worker | عامل غير معروف | |
 | `invalid_currency` | 422 | Invalid currency | عملة غير صالحة | Currency not in the allowed set. |
@@ -698,6 +700,7 @@ wire, the reference Arabic translation for the app, and the situation.
 | `customer_mismatch` | 422 | The record belongs to another customer | السجل يخص عميلًا آخر | A `/me` route asked for a foreign document. |
 | `tank_spec_required` | 422 | A tank needs its specification | الخزان يحتاج مواصفاته | |
 | `tank_spec_not_allowed` | 422 | Only a tank takes a specification | المواصفات للخزانات فقط | |
+| `image_required` | 422 | An item needs an image before it can be saved | يحتاج الصنف إلى صورة قبل حفظه | A legacy item without an image must supply `imageKey`. |
 | `duplicate_line` | 422 | The same line appears more than once | البند نفسه متكرر | |
 | `duplicate_material` | 422 | The same input material appears more than once | المادة الداخلة نفسها متكررة | |
 | `duplicate_output` | 422 | The same output appears more than once | الناتج نفسه متكرر | |

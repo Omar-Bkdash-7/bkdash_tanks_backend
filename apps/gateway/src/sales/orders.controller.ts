@@ -56,16 +56,19 @@ import {
   type OrdersListMessage,
   type OrdersListResponse,
 } from '@bkdash/contracts';
+import { CONFIG, type AppConfig } from '@bkdash/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
-import { DOMAIN_RPC } from '../tokens.js';
+import { DOMAIN_RPC, EXCHANGE_RATES } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
+import type { ExchangeRateCache } from '../finance/exchange-rates.js';
 import { assertClaim } from '../auth/claim-checks.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
 import { optionalKey } from '../http/idempotency-key.js';
+import { conversionRateOf, defaultDocumentFxRate } from './pricing-rates.js';
 
 /**
  * The order routes (M4.11, 08-sales.md and flow 1 of 13-flows.md):
@@ -94,10 +97,13 @@ export const ordersListQuerySchema = z
 // `idempotencyKey` travels in the header, never in the body: the message
 // schema carries it so the RPC can hand it to the service, and the HTTP body
 // is everything BUT it.
+// `conversionRate` is internal: the gateway injects the official rate from
+// finance's cache, never the client.
 const createBodySchema = orderCreateMessageSchema.omit({
   actor: true,
   source: true,
   idempotencyKey: true,
+  conversionRate: true,
 });
 // `customerId` is the gateway's own hard scope for `/v1/me/orders`: staff may
 // not name it through the body, so it is masked out of this route too.
@@ -138,7 +144,11 @@ const ORDER_EXAMPLE = {
 @ApiBearerAuth('authAccessToken')
 @Controller('orders')
 export class OrdersController {
-  constructor(@Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort) {}
+  constructor(
+    @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
+    @Inject(EXCHANGE_RATES) private readonly exchangeRates: ExchangeRateCache,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @Get()
   @RequirePermissions('sales:read')
@@ -203,10 +213,16 @@ export class OrdersController {
       assertClaim(claims, 'sales:override-price', 'a manual line price');
     }
     const key = optionalKey(idempotencyKey);
+    const conversionRate = conversionRateOf(this.exchangeRates, this.config);
+    const fxRate =
+      body.fxRate ??
+      defaultDocumentFxRate(this.exchangeRates, this.config, body.currency);
     const payload: OrderCreateMessage = {
       ...body,
       source: 'STAFF',
       actor: actorOf(claims),
+      ...(fxRate === undefined ? {} : { fxRate }),
+      ...(conversionRate === undefined ? {} : { conversionRate }),
       ...(key === undefined ? {} : { idempotencyKey: key }),
     };
     const response = await this.rpc.call<OrderCreateResponse>({

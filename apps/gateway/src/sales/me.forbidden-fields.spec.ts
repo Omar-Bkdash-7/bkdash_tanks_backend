@@ -26,7 +26,15 @@ describe('forbiddenOrderFields', () => {
   });
 
   it('flags each field independently', () => {
-    for (const field of ['fxRate', 'orderDate', 'discountAmount', 'taxAmount', 'deliveryFee', 'internalNote']) {
+    for (const field of [
+      'fxRate',
+      'conversionRate',
+      'orderDate',
+      'discountAmount',
+      'taxAmount',
+      'deliveryFee',
+      'internalNote',
+    ]) {
       expect(forbiddenOrderFields({ [field]: 'x' }), field).toEqual([field]);
     }
   });

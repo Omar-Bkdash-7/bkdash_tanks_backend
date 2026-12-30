@@ -177,6 +177,7 @@ from.
 | 086 | Named contract schemas | Every DTO is a `components.schemas` entry named after its contract export (`orderCreateMessageSchema` → `OrderCreateRequest`), referenced with `$ref`; generation fails on an inline body, a dangling `$ref` or an undocumented route |
 | 087 | Customer order pricing | The server converts a customer order with the official rate current at pricing time and stores it; the client sends no `fxRate` (`422 forbidden_field`), so a client cannot price itself. No customer-scoped rate route |
 | 088 | Gateway-wide Idempotency-Key replay guard | A global interceptor on every mutation, except six reasoned exemptions, replays the first answer from shared Redis; auth/session routes and the read-only stock-availability POST are exempt; an unavailable store is 503 |
+| 089 | Global rate conversion and rate import | Price-list tiers convert on read/pricing with the current official rate (explicit tier wins, ROUND_HALF_UP at target scale, `no_price` without a rate); the gateway injects the rate and refuses it from customers; finance auto-imports the SP-Today USD:damascus sell rate every 300 s as `IMPORTED`; finance-only TCP 443 public egress |
 
 ## Cross-Cutting Themes
 
@@ -184,7 +185,7 @@ from.
 - 004 (outbox), 044 (production), 048–049 (invoice saga), 064 (money ledger consumers)
 
 ### Money and Precision
-- 005 (libs/money), 025 (weighted average cost), 039 (production costing), 051 (payment allocation), 063 (exchange rates)
+- 005 (libs/money), 025 (weighted average cost), 039 (production costing), 051 (payment allocation), 063 (exchange rates), 087 (customer order pricing), 089 (global conversion and rate import)
 
 ### Idempotency
 - 006 (HTTP idempotency), 026 (purchase confirm), 049 (invoice saga), 072 (cleanup)

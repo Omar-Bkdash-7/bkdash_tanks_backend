@@ -162,7 +162,7 @@ SUPPLIER_CODE="SMOKE-SUP-${STAMP}"
 
 say "5/10 create the item $SKU"
 request POST /v1/items \
-  "{\"sku\":\"$SKU\",\"type\":\"RAW_MATERIAL\",\"name\":\"Smoke raw material\",\"unitCode\":\"PCS\",\"minStockLevel\":\"0\"}"
+  "{\"sku\":\"$SKU\",\"type\":\"RAW_MATERIAL\",\"name\":\"Smoke raw material\",\"unitCode\":\"PCS\",\"minStockLevel\":\"0\",\"imageKey\":\"items/smoke-$SKU.png\"}"
 expect_status 201 "create item"
 ITEM_ID="$(json_string "$BODY" itemId)"
 if [ -z "$ITEM_ID" ]; then die "create item answered no itemId — $BODY"; fi

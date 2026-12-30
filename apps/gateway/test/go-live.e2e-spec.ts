@@ -9,12 +9,7 @@ import { Test } from '@nestjs/testing';
 import { SignJWT } from 'jose';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  ALL_PERMISSIONS,
-  AllExceptionsFilter,
-  createLogger,
-  type AppConfig,
-} from '@bkdash/common';
+import { ALL_PERMISSIONS, AllExceptionsFilter, createLogger, type AppConfig } from '@bkdash/common';
 import { configureMoney } from '@bkdash/money';
 import {
   startPostgres,
@@ -83,23 +78,14 @@ describe('go-live import (e2e)', () => {
   const repoRoot = path.resolve(fileURLToPath(import.meta.url), '../../../..');
   const samples = path.join(repoRoot, 'scripts', 'go-live-samples');
 
-  function migrate(
-    app: 'inventory' | 'procurement' | 'sales' | 'finance',
-    url: string,
-  ): void {
-    const result = spawnSync(
-      process.execPath,
-      ['scripts/prisma-loop.mjs', 'migrate-deploy', app],
-      {
-        cwd: repoRoot,
-        env: { ...process.env, [`${app.toUpperCase()}_DATABASE_URL`]: url },
-        encoding: 'utf8',
-      },
-    );
+  function migrate(app: 'inventory' | 'procurement' | 'sales' | 'finance', url: string): void {
+    const result = spawnSync(process.execPath, ['scripts/prisma-loop.mjs', 'migrate-deploy', app], {
+      cwd: repoRoot,
+      env: { ...process.env, [`${app.toUpperCase()}_DATABASE_URL`]: url },
+      encoding: 'utf8',
+    });
     if (result.status !== 0) {
-      throw new Error(
-        `prisma-loop ${app} failed:\n${result.stdout}\n${result.stderr}`,
-      );
+      throw new Error(`prisma-loop ${app} failed:\n${result.stdout}\n${result.stderr}`);
     }
   }
 
@@ -108,9 +94,7 @@ describe('go-live import (e2e)', () => {
    * on purpose: this process also serves the Gateway the script talks to, and a
    * synchronous child would block the event loop that has to answer it.
    */
-  function runImport(
-    args: string[],
-  ): Promise<{ status: number | null; out: string }> {
+  function runImport(args: string[]): Promise<{ status: number | null; out: string }> {
     return new Promise((resolve) => {
       const child = spawn(
         process.execPath,
@@ -160,9 +144,7 @@ describe('go-live import (e2e)', () => {
       rabbitUrl: rabbit.url,
     });
     inventoryApp = await boot(InventoryModule.forRoot(options(inventoryDb.url)));
-    procurementApp = await boot(
-      ProcurementModule.forRoot(options(procurementDb.url)),
-    );
+    procurementApp = await boot(ProcurementModule.forRoot(options(procurementDb.url)));
     salesApp = await boot(SalesModule.forRoot(options(salesDb.url)));
     financeApp = await boot(FinanceModule.forRoot(options(financeDb.url)));
 
@@ -178,13 +160,9 @@ describe('go-live import (e2e)', () => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
-    signingKey = createPrivateKey(
-      privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    );
+    signingKey = createPrivateKey(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
     const auth = loadGatewayAuthConfig({
-      GATEWAY_JWT_PUBLIC_KEY: publicKey
-        .export({ type: 'spki', format: 'pem' })
-        .toString(),
+      GATEWAY_JWT_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
       GATEWAY_JWT_KID: KID,
       GATEWAY_JWT_ISSUER: ISSUER,
     });
@@ -291,17 +269,13 @@ describe('go-live import (e2e)', () => {
     const customers = await get('/v1/customers?search=GL-CUS-01');
     const customerId = (customers.customers as Array<Record<string, unknown>>)[0]
       ?.customerId as string;
-    const statement = await get(
-      `/v1/customers/${customerId}/statement?currency=SYP`,
-    );
+    const statement = await get(`/v1/customers/${customerId}/statement?currency=SYP`);
     expect(Number(statement.closingBalance)).toBe(1_250_000);
 
     const suppliers = await get('/v1/suppliers?search=GL-SUP-01');
     const supplierId = (suppliers.suppliers as Array<Record<string, unknown>>)[0]
       ?.supplierId as string;
-    const payable = await get(
-      `/v1/suppliers/${supplierId}/statement?currency=SYP`,
-    );
+    const payable = await get(`/v1/suppliers/${supplierId}/statement?currency=SYP`);
     expect(Number(payable.closingBalance)).toBe(800_000);
   });
 
@@ -309,15 +283,9 @@ describe('go-live import (e2e)', () => {
     const folder = mkdtempSync(path.join(tmpdir(), 'go-live-'));
     cpSync(samples, folder, { recursive: true });
     const items = readFileSync(path.join(folder, 'items.csv'), 'utf8');
-    writeFileSync(
-      path.join(folder, 'items.csv'),
-      items.replace(',PCS,', ',LTRS,'),
-    );
+    writeFileSync(path.join(folder, 'items.csv'), items.replace(',PCS,', ',LTRS,'));
     const stock = readFileSync(path.join(folder, 'stock.csv'), 'utf8');
-    writeFileSync(
-      path.join(folder, 'stock.csv'),
-      `${stock}GL-NOPE-01,5,1000\n`,
-    );
+    writeFileSync(path.join(folder, 'stock.csv'), `${stock}GL-NOPE-01,5,1000\n`);
 
     const { status, out } = await runImport([
       `--dir=${folder}`,
@@ -329,5 +297,24 @@ describe('go-live import (e2e)', () => {
     expect(out).toContain('unknown item "GL-NOPE-01"');
     expect(out).toContain('nothing was written');
     expect(out).toContain('accounts.csv');
+  });
+
+  it('requires an image key on every item row', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'go-live-'));
+    cpSync(samples, folder, { recursive: true });
+    const items = readFileSync(path.join(folder, 'items.csv'), 'utf8').trimEnd().split('\n');
+    const cells = items[1].split(',');
+    cells[cells.length - 1] = '';
+    const blankImage = [items[0], cells.join(','), ...items.slice(2)];
+    writeFileSync(path.join(folder, 'items.csv'), `${blankImage.join('\n')}\n`);
+
+    const { status, out } = await runImport([
+      `--dir=${folder}`,
+      '--dry-run',
+      `--business-date=${BUSINESS_DATE}`,
+    ]);
+    expect(status).toBe(1);
+    expect(out).toContain('imageKey is required');
+    expect(out).toContain('nothing was written');
   });
 });

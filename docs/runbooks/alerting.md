@@ -32,9 +32,11 @@ understood.
 The delivery alerts come from two counters in the shared registry
 (`bkdash_item_image_storage_failures_total` and
 `bkdash_push_send_failures_total`). A `not_configured` image failure means the
-inventory pod is missing `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` /
-`MINIO_SECRET_KEY`; an `error` failure points at MinIO availability or
-credentials. A `permanent_token` push failure is expected for uninstalled apps
+inventory pod has neither the Supabase pair (`SUPABASE_URL` /
+`SUPABASE_SERVICE_ROLE_KEY`) nor the MinIO triple (`MINIO_ENDPOINT` /
+`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`); an `error` failure points at the
+active object store's availability or credentials (Supabase when configured,
+otherwise MinIO). A `permanent_token` push failure is expected for uninstalled apps
 and disables that device row; a rising `provider_error` rate points at Firebase
 credentials or availability. Both alerts are warnings because the user-facing
 request or email still succeeds without the image or push.

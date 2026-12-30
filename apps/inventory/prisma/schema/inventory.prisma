@@ -82,11 +82,14 @@ enum DocStatus {
 }
 
 /// The measurement units every item is based on. Seeded with KG, TON, L, PCS.
+/// `itemTypes` limits the unit to those item kinds in the form; empty means
+/// every kind (legacy/custom units until an admin picks their kinds).
 model Unit {
-  code   String   @id @db.VarChar(10)
-  name   String   @db.VarChar(40)
-  nameEn String?  @map("name_en") @db.VarChar(40)
-  kind   UnitKind
+  code      String     @id @db.VarChar(10)
+  name      String     @db.VarChar(40)
+  nameEn    String?    @map("name_en") @db.VarChar(40)
+  kind      UnitKind
+  itemTypes ItemType[] @default([]) @map("item_types")
 
   items Item[]
 
@@ -96,9 +99,12 @@ model Unit {
 /// Grouping used by the item list filters and the UI pickers.
 model ItemCategory {
   id        String   @id @default(uuid(7)) @db.Uuid
-  name      String   @db.VarChar(80)
-  nameEn    String?  @map("name_en") @db.VarChar(80)
-  sortOrder Int      @default(0) @map("sort_order")
+  name      String    @db.VarChar(80)
+  nameEn    String?   @map("name_en") @db.VarChar(80)
+  // The item kind this category belongs to; null means every kind (legacy
+  // categories and shared categories until an admin assigns one).
+  itemType  ItemType? @map("item_type")
+  sortOrder Int       @default(0) @map("sort_order")
   isActive  Boolean  @default(true) @map("is_active")
   // Tank sizes the finished-product form offers once this category is picked
   // (liters, ascending, unique). Empty for categories that are not tanks.

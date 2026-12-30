@@ -11,11 +11,13 @@ import { startPostgres, type StartedPostgres } from '@bkdash/testing';
 import { CategoriesService } from '../src/catalog/categories.service.js';
 import type { ItemImageStorage } from '../src/catalog/item-image.storage.js';
 import { ItemsService } from '../src/catalog/items.service.js';
+import { UnitsService } from '../src/catalog/units.service.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import {
   CategoriesRpcHandlers,
   ItemsRpcHandlers,
+  UnitsRpcHandlers,
 } from '../src/rpc/catalog-rpc.handlers.js';
 
 /** A valid actor id (the audit columns are uuids; nothing authenticates it). */
@@ -66,24 +68,19 @@ describe('inventory items and categories (integration)', () => {
   let postgres: StartedPostgres;
   let items: ItemsRpcHandlers;
   let categories: CategoriesRpcHandlers;
+  let units: UnitsRpcHandlers;
   let storage: FakeImageStorage;
 
   const repoRoot = path.resolve(fileURLToPath(import.meta.url), '../../../..');
 
   function runLoop(mode: 'migrate-deploy' | 'db-seed'): void {
-    const result = spawnSync(
-      process.execPath,
-      ['scripts/prisma-loop.mjs', mode, 'inventory'],
-      {
-        cwd: repoRoot,
-        env: { ...process.env, INVENTORY_DATABASE_URL: postgres.url },
-        encoding: 'utf8',
-      },
-    );
+    const result = spawnSync(process.execPath, ['scripts/prisma-loop.mjs', mode, 'inventory'], {
+      cwd: repoRoot,
+      env: { ...process.env, INVENTORY_DATABASE_URL: postgres.url },
+      encoding: 'utf8',
+    });
     if (result.status !== 0) {
-      throw new Error(
-        `prisma-loop ${mode} failed:\n${result.stdout}\n${result.stderr}`,
-      );
+      throw new Error(`prisma-loop ${mode} failed:\n${result.stdout}\n${result.stderr}`);
     }
   }
 
@@ -137,9 +134,8 @@ describe('inventory items and categories (integration)', () => {
         storage,
       }),
     );
-    categories = new CategoriesRpcHandlers(
-      new CategoriesService({ prisma, storage }),
-    );
+    categories = new CategoriesRpcHandlers(new CategoriesService({ prisma, storage }));
+    units = new UnitsRpcHandlers(new UnitsService(prisma));
   });
 
   afterAll(async () => {
@@ -154,6 +150,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'FINISHED_GOOD',
       name: TANK_WATER_NAME,
       unitCode: 'PCS',
+      imageKey: 'items/tank-1000.png',
       tankSpec: {
         capacityLiters: 1000,
         shape: 'VERTICAL_CYLINDER',
@@ -184,6 +181,7 @@ describe('inventory items and categories (integration)', () => {
         type: 'FINISHED_GOOD',
         name: 'Tank without specs',
         unitCode: 'PCS',
+        imageKey: 'items/tank-without-specs.png',
       }),
     ).rejects.toThrow();
   });
@@ -195,6 +193,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'RAW_MATERIAL',
       name: 'Steel sheet',
       unitCode: 'KG',
+      imageKey: 'items/steel-sheet.png',
     });
     expect(raw.ok).toBe(true);
     if (raw.ok) {
@@ -207,6 +206,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'TRADED_GOOD',
       name: 'Hose 2m',
       unitCode: 'PCS',
+      imageKey: 'items/hose-2m.png',
     });
     expect(traded.ok).toBe(true);
     if (traded.ok) {
@@ -228,8 +228,16 @@ describe('inventory items and categories (integration)', () => {
       capacityLiters: 1000,
       color: 'Blue',
     });
-    expect(byFacets.total).toBe(1);
-    expect(byFacets.items[0].sku).toBe('TANK-1000-V-BLUE');
+    // The seeded catalogue carries a 1000 L blue horizontal tank beside the
+    // vertical one this suite creates; only the matching tanks come back.
+    expect(byFacets.total).toBe(2);
+    expect(byFacets.items.map((item) => item.sku)).toEqual(
+      expect.arrayContaining(['TANK-1000-V-BLUE', 'TNK-H-1000-BLU']),
+    );
+    for (const item of byFacets.items) {
+      expect(item.tankSpec?.capacityLiters).toBe(1000);
+      expect(item.tankSpec?.color).toBe('Blue');
+    }
   });
 
   it('refuses a SKU or unit change once the item has a movement', async () => {
@@ -239,6 +247,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'RAW_MATERIAL',
       name: 'Moved item',
       unitCode: 'KG',
+      imageKey: 'items/move-me.png',
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -277,6 +286,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'RAW_MATERIAL',
       name: 'Versioned item',
       unitCode: 'KG',
+      imageKey: 'items/versioned.png',
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -305,6 +315,7 @@ describe('inventory items and categories (integration)', () => {
       type: 'RAW_MATERIAL',
       name: 'Race version',
       unitCode: 'KG',
+      imageKey: 'items/race-version.png',
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -333,18 +344,27 @@ describe('inventory items and categories (integration)', () => {
     ]);
     // The winner's UPDATED event committed exactly once, with its row.
     const rows = await outboxRows(created.item.itemId);
-    expect(
-      rows.filter((row) => row.payload.changeType === 'UPDATED'),
-    ).toHaveLength(1);
+    expect(rows.filter((row) => row.payload.changeType === 'UPDATED')).toHaveLength(1);
   });
 
-  it('archives instead of deleting, answers "archived" on resolve, and is idempotent', async () => {
+  it('archives instead of deleting, removes its stored image, answers "archived" on resolve, and is idempotent', async () => {
+    const uploaded = await items.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(uploaded.ok).toBe(true);
+    if (!uploaded.ok) return;
+    const imageKey = uploaded.image.imageKey;
+    expect(storage.objects.has(imageKey)).toBe(true);
+
     const created = await items.handleCreate({
       actor: ACTOR,
       sku: 'ARCHIVE-ME',
       type: 'TRADED_GOOD',
       name: 'Archived item',
       unitCode: 'PCS',
+      imageKey,
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -354,7 +374,12 @@ describe('inventory items and categories (integration)', () => {
     expect(archived.ok).toBe(true);
     if (archived.ok) {
       expect(archived.item.isActive).toBe(false);
+      expect(archived.item.imageKey).toBeNull();
+      expect(archived.item.imageUrl).toBeNull();
     }
+    // The stored object disappears with the catalogue picture, not just the key.
+    expect(storage.objects.has(imageKey)).toBe(false);
+    expect(storage.removed.filter((key) => key === imageKey)).toHaveLength(1);
 
     const resolved = await items.handleResolve({ itemId });
     expect(resolved).toEqual({ ok: false, reason: 'archived' });
@@ -363,13 +388,17 @@ describe('inventory items and categories (integration)', () => {
     const listed = await items.handleList({});
     expect(listed.items.map((item) => item.sku)).not.toContain('ARCHIVE-ME');
 
-    // A second archive is the same end state and publishes no second event.
+    // A second archive is the same end state and publishes no second event
+    // (nor a second storage delete).
     const again = await items.handleArchive({ actor: ACTOR, itemId });
     expect(again.ok).toBe(true);
+    if (again.ok) {
+      expect(again.item.imageKey).toBeNull();
+      expect(again.item.imageUrl).toBeNull();
+    }
+    expect(storage.removed.filter((key) => key === imageKey)).toHaveLength(1);
     const rows = await outboxRows(itemId);
-    expect(
-      rows.filter((row) => row.payload.changeType === 'ARCHIVED'),
-    ).toHaveLength(1);
+    expect(rows.filter((row) => row.payload.changeType === 'ARCHIVED')).toHaveLength(1);
   });
 
   it('answers not_found for an unknown item', async () => {
@@ -379,7 +408,55 @@ describe('inventory items and categories (integration)', () => {
     expect(resolved).toEqual({ ok: false, reason: 'not_found' });
   });
 
-  it('uploads, attaches, replaces and clears item images', async () => {
+  it('refuses to update a legacy item that has no image until one is supplied', async () => {
+    const legacy = await prisma.item.create({
+      data: {
+        sku: 'LEGACY-NO-IMAGE',
+        type: 'RAW_MATERIAL',
+        name: 'Legacy item',
+        unitCode: 'KG',
+        allowNegative: true,
+      },
+    });
+
+    const refused = await items.handleUpdate({
+      actor: ACTOR,
+      itemId: legacy.id,
+      name: 'Legacy renamed',
+    });
+    expect(refused).toEqual({ ok: false, reason: 'image_required' });
+    const unchanged = await prisma.item.findUnique({ where: { id: legacy.id } });
+    expect(unchanged).toMatchObject({
+      name: 'Legacy item',
+      imageKey: null,
+      version: 1,
+    });
+    expect(await outboxRows(legacy.id)).toHaveLength(0);
+
+    const repaired = await items.handleUpdate({
+      actor: ACTOR,
+      itemId: legacy.id,
+      name: 'Legacy with image',
+      imageKey: 'items/legacy.png',
+    });
+    expect(repaired.ok).toBe(true);
+    if (repaired.ok) {
+      expect(repaired.item).toMatchObject({
+        name: 'Legacy with image',
+        imageKey: 'items/legacy.png',
+        version: 2,
+      });
+    }
+
+    const renamed = await items.handleUpdate({
+      actor: ACTOR,
+      itemId: legacy.id,
+      name: 'Legacy renamed after repair',
+    });
+    expect(renamed.ok).toBe(true);
+  });
+
+  it('uploads, attaches and replaces item images, refusing to clear them', async () => {
     const uploaded = await items.handleImageUpload({
       actor: ACTOR,
       contentType: 'image/png',
@@ -449,21 +526,22 @@ describe('inventory items and categories (integration)', () => {
       },
     ]);
 
-    const cleared = await items.handleUpdate({
-      actor: ACTOR,
-      itemId,
-      imageKey: null,
-    });
-    expect(cleared.ok).toBe(true);
-    if (cleared.ok) {
-      expect(cleared.item.imageKey).toBeNull();
-      expect(cleared.item.imageUrl).toBeNull();
-    }
-    expect(storage.removed).toContain(secondKey);
-    expect(storage.objects.has(secondKey)).toBe(false);
-    const afterClear = await items.handleImages({ itemIds: [itemId] });
-    expect(afterClear.images).toEqual([
-      { itemId, imageKey: null, imageUrl: null },
+    await expect(
+      items.handleUpdate({
+        actor: ACTOR,
+        itemId,
+        imageKey: null,
+      }),
+    ).rejects.toThrow(/imageKey/);
+    expect(storage.removed).not.toContain(secondKey);
+    expect(storage.objects.has(secondKey)).toBe(true);
+    const afterReject = await items.handleImages({ itemIds: [itemId] });
+    expect(afterReject.images).toEqual([
+      {
+        itemId,
+        imageKey: secondKey,
+        imageUrl: `https://media.test/${secondKey}`,
+      },
     ]);
   });
 
@@ -494,7 +572,7 @@ describe('inventory items and categories (integration)', () => {
 
   it('seeds the tank, raw material and workshop categories', async () => {
     const list = await categories.handleList({});
-    expect(list.total).toBe(15);
+    expect(list.total).toBe(16);
     expect(list.categories.map((category) => category.nameEn)).toEqual(
       expect.arrayContaining([
         'Polyethylene resin',
@@ -507,22 +585,75 @@ describe('inventory items and categories (integration)', () => {
         'Septic tanks',
         'Chemical tanks',
         'Fuel',
+        'Trading goods',
       ]),
     );
-    const horizontal = list.categories.find(
-      (category) => category.nameEn === 'Horizontal',
+    const horizontal = list.categories.find((category) => category.nameEn === 'Horizontal');
+    expect(horizontal?.sizes).toEqual([200, 250, 300, 500, 550, 650, 700, 750, 1000]);
+    expect(horizontal?.itemType).toBe('FINISHED_GOOD');
+    expect(
+      list.categories.find((category) => category.nameEn === 'Polyethylene resin')?.itemType,
+    ).toBe('RAW_MATERIAL');
+    expect(list.categories.find((category) => category.nameEn === 'Fuel')?.itemType).toBe(
+      'CONSUMABLE',
     );
-    expect(horizontal?.sizes).toEqual([
-      200, 250, 300, 500, 550, 650, 700, 750, 1000,
-    ]);
-    const vertical = list.categories.find(
-      (category) => category.nameEn === 'Vertical',
+    expect(list.categories.find((category) => category.nameEn === 'Trading goods')?.itemType).toBe(
+      'TRADED_GOOD',
     );
+    const vertical = list.categories.find((category) => category.nameEn === 'Vertical');
     expect(vertical?.sizes).toEqual([500, 1000, 1500, 2000, 3000, 5000]);
     const cylindrical = list.categories.find(
       (category) => category.nameEn === 'Horizontal cylindrical',
     );
     expect(cylindrical?.sizes).toEqual([500, 1000, 2000]);
+  });
+
+  it('lists units with their kinds and item types, and creates and updates them', async () => {
+    const listed = await units.handleList({});
+    expect(listed.units.find((unit) => unit.code === 'KG')).toMatchObject({
+      kind: 'WEIGHT',
+      itemTypes: ['RAW_MATERIAL', 'CONSUMABLE', 'TRADED_GOOD'],
+    });
+    expect(listed.units.find((unit) => unit.code === 'L')?.itemTypes).toContain('FINISHED_GOOD');
+
+    const created = await units.handleCreate({
+      actor: ACTOR,
+      code: 'bag',
+      name: 'Bag',
+      nameEn: 'Bag',
+      kind: 'COUNT',
+      itemTypes: ['RAW_MATERIAL', 'RAW_MATERIAL'],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.unit.code).toBe('BAG');
+    expect(created.unit.itemTypes).toEqual(['RAW_MATERIAL']);
+
+    const duplicate = await units.handleCreate({
+      actor: ACTOR,
+      code: 'bag',
+      name: 'Bag',
+      kind: 'COUNT',
+    });
+    expect(duplicate).toEqual({ ok: false, reason: 'duplicate_code' });
+
+    const updated = await units.handleUpdate({
+      actor: ACTOR,
+      code: 'BAG',
+      nameEn: null,
+      kind: 'WEIGHT',
+      itemTypes: [],
+    });
+    expect(updated.ok).toBe(true);
+    if (updated.ok) {
+      expect(updated.unit.nameEn).toBeNull();
+      expect(updated.unit.kind).toBe('WEIGHT');
+      expect(updated.unit.itemTypes).toEqual([]);
+    }
+    expect(await units.handleUpdate({ actor: ACTOR, code: 'NOPE', name: 'No' })).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
   });
 
   it('creates, updates and lists categories with sizes and an image', async () => {
@@ -539,11 +670,13 @@ describe('inventory items and categories (integration)', () => {
     const created = await categories.handleCreate({
       actor: ACTOR,
       name: 'Tanks',
+      itemType: 'FINISHED_GOOD',
       sortOrder: 10,
       sizes: [1000, 500, 500],
       imageKey: upload.image.imageKey,
     });
     expect(created.ok).toBe(true);
+    expect(created.category.itemType).toBe('FINISHED_GOOD');
     expect(created.category.sizes).toEqual([500, 1000]);
     expect(created.category.imageKey).toBe(upload.image.imageKey);
     expect(created.category.imageUrl).toContain(upload.image.imageKey);
@@ -552,12 +685,14 @@ describe('inventory items and categories (integration)', () => {
       actor: ACTOR,
       categoryId: created.category.categoryId,
       nameEn: 'Water tanks',
+      itemType: 'RAW_MATERIAL',
       sizes: [2000, 1000],
       imageKey: null,
     });
     expect(updated.ok).toBe(true);
     if (updated.ok) {
       expect(updated.category.nameEn).toBe('Water tanks');
+      expect(updated.category.itemType).toBe('RAW_MATERIAL');
       expect(updated.category.sizes).toEqual([1000, 2000]);
       expect(updated.category.imageKey).toBeNull();
       expect(updated.category.imageUrl).toBeNull();
@@ -565,12 +700,63 @@ describe('inventory items and categories (integration)', () => {
     expect(storage.removed).toContain(upload.image.imageKey);
 
     const list = await categories.handleList({});
-    expect(list.total).toBe(16);
+    expect(list.total).toBe(17);
     const listed = list.categories.find(
       (category) => category.categoryId === created.category.categoryId,
     );
     expect(listed?.name).toBe('Tanks');
     expect(listed?.sizes).toEqual([1000, 2000]);
+  });
+
+  it('refuses a unit or category that is not set for the item type', async () => {
+    const rawCategory = await categories.handleCreate({
+      actor: ACTOR,
+      name: 'Raw material only',
+      itemType: 'RAW_MATERIAL',
+    });
+    expect(rawCategory.ok).toBe(true);
+    if (!rawCategory.ok) return;
+
+    const badUnit = await items.handleCreate({
+      actor: ACTOR,
+      sku: 'BAD-UNIT',
+      type: 'FINISHED_GOOD',
+      name: 'Bad unit',
+      unitCode: 'KG',
+      imageKey: 'items/bad-unit.png',
+      tankSpec: { capacityLiters: 1000, shape: 'OTHER', color: 'Blue' },
+    });
+    expect(badUnit).toEqual({ ok: false, reason: 'unit_not_allowed' });
+
+    const badCategory = await items.handleCreate({
+      actor: ACTOR,
+      sku: 'BAD-CATEGORY',
+      type: 'FINISHED_GOOD',
+      name: 'Bad category',
+      unitCode: 'PCS',
+      categoryId: rawCategory.category.categoryId,
+      imageKey: 'items/bad-category.png',
+      tankSpec: { capacityLiters: 1000, shape: 'OTHER', color: 'Blue' },
+    });
+    expect(badCategory).toEqual({ ok: false, reason: 'category_not_allowed' });
+
+    const raw = await items.handleCreate({
+      actor: ACTOR,
+      sku: 'RAW-TYPED',
+      type: 'RAW_MATERIAL',
+      name: 'Typed raw material',
+      unitCode: 'KG',
+      categoryId: rawCategory.category.categoryId,
+      imageKey: 'items/raw-typed.png',
+    });
+    expect(raw.ok).toBe(true);
+    if (!raw.ok) return;
+    const wrongUnit = await items.handleUpdate({
+      actor: ACTOR,
+      itemId: raw.item.itemId,
+      unitCode: 'L',
+    });
+    expect(wrongUnit).toEqual({ ok: false, reason: 'unit_not_allowed' });
   });
 
   it('deletes an unreferenced category but refuses one items use', async () => {
@@ -607,6 +793,7 @@ describe('inventory items and categories (integration)', () => {
       name: 'Category referenced item',
       unitCode: 'PCS',
       categoryId: referenced.category.categoryId,
+      imageKey: 'items/category-ref.png',
     });
     expect(item.ok).toBe(true);
     const refused = await categories.handleDelete({

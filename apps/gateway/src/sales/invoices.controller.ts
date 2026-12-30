@@ -52,16 +52,19 @@ import {
   type SalesInvoiceCancelMessage,
   type SalesInvoiceCancelResponse,
 } from '@bkdash/contracts';
+import { CONFIG, type AppConfig } from '@bkdash/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
-import { DOMAIN_RPC } from '../tokens.js';
+import { DOMAIN_RPC, EXCHANGE_RATES } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
+import type { ExchangeRateCache } from '../finance/exchange-rates.js';
 import { assertClaim } from '../auth/claim-checks.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
 import { requiredKey } from '../http/idempotency-key.js';
+import { conversionRateOf, defaultDocumentFxRate } from './pricing-rates.js';
 
 /**
  * The invoice routes (M4.11, 08-sales.md rules 1 and 2, flow 1 of
@@ -96,7 +99,12 @@ export const invoicesListQuerySchema = z
   })
   .strict();
 
-const createBodySchema = invoiceCreateMessageSchema.omit({ actor: true });
+// `conversionRate` is internal: the gateway injects the official rate from
+// finance's cache, never the client.
+const createBodySchema = invoiceCreateMessageSchema.omit({
+  actor: true,
+  conversionRate: true,
+});
 const confirmBodySchema = z
   .object({
     overrideCredit: z.boolean().optional(),
@@ -121,7 +129,11 @@ const INVOICE_EXAMPLE = {
 @ApiBearerAuth('authAccessToken')
 @Controller('invoices')
 export class InvoicesController {
-  constructor(@Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort) {}
+  constructor(
+    @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
+    @Inject(EXCHANGE_RATES) private readonly exchangeRates: ExchangeRateCache,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @Get()
   @RequirePermissions('sales:read')
@@ -197,10 +209,21 @@ export class InvoicesController {
     if (body.lines?.some((line) => line.unitPrice !== undefined) === true) {
       assertClaim(claims, 'sales:override-price', 'a manual line price');
     }
+    const conversionRate = conversionRateOf(this.exchangeRates, this.config);
+    // A direct non-base invoice without an explicit rate defaults to the
+    // cached official one. An order invoice copies the order's own rate, so
+    // its body must not carry a different rate: only default for direct ones.
+    const fxRate =
+      body.fxRate ??
+      (body.orderId === undefined && body.currency !== undefined
+        ? defaultDocumentFxRate(this.exchangeRates, this.config, body.currency)
+        : undefined);
     const payload: InvoiceCreateMessage = {
       ...body,
       actor: actorOf(claims),
       permissions: claims?.permissions ?? [],
+      ...(fxRate === undefined ? {} : { fxRate }),
+      ...(conversionRate === undefined ? {} : { conversionRate }),
     };
     const response = await this.rpc.call<InvoiceCreateResponse>({
       queue: SALES_INVOICES_CREATE_RPC,

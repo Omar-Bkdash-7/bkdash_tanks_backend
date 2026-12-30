@@ -124,11 +124,11 @@ if [ -z "$TOKEN" ]; then die "the verify response carried no accessToken"; fi
 
 say "4/9 create the material and the product"
 request POST /v1/items \
-  '{"sku":"SMOKE-M3-RAW","type":"RAW_MATERIAL","name":"Smoke steel","unitCode":"KG"}'
+  '{"sku":"SMOKE-M3-RAW","type":"RAW_MATERIAL","name":"Smoke steel","unitCode":"KG","imageKey":"items/smoke-m3-raw.png"}'
 expect_status 201 "create material"
 RAW_ID="$(json_string "$BODY" itemId)"
 request POST /v1/items \
-  '{"sku":"SMOKE-M3-PROD","type":"FINISHED_GOOD","name":"Smoke tank","unitCode":"PCS","tankSpec":{"capacityLiters":1000,"shape":"VERTICAL_CYLINDER","color":"blue"}}'
+  '{"sku":"SMOKE-M3-PROD","type":"FINISHED_GOOD","name":"Smoke tank","unitCode":"PCS","imageKey":"items/smoke-m3-prod.png","tankSpec":{"capacityLiters":1000,"shape":"VERTICAL_CYLINDER","color":"blue"}}'
 expect_status 201 "create product"
 PRODUCT_ID="$(json_string "$BODY" itemId)"
 

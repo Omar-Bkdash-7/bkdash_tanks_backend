@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  FINANCE_EXCHANGE_RATE_UPDATED_EVENT,
   decodeRateCursor,
   encodeRateCursor,
   financeExchangeRatesHistoryMessageSchema,
@@ -165,5 +166,139 @@ describe('the history query contract (P0.3)', () => {
     });
     expect(decodeRateCursor('')).toBeNull();
     expect(decodeRateCursor(Buffer.from('nonsense').toString('base64url'))).toBeNull();
+  });
+});
+
+const IMPORT_ACTOR = '00000000-0000-4000-8000-000000000000';
+const IMPORT_ROW = {
+  id: '0190f0aa-0000-7000-8000-0000000000e1',
+  currency: 'USD',
+  rate: '14250',
+  effectiveAt: NOW,
+  source: 'IMPORTED',
+  createdBy: IMPORT_ACTOR,
+  createdAt: NOW,
+};
+
+function importService(latest: typeof IMPORT_ROW | null = null): {
+  service: RatesService;
+  create: ReturnType<typeof vi.fn>;
+  add: ReturnType<typeof vi.fn>;
+  findFirst: ReturnType<typeof vi.fn>;
+} {
+  const create = vi.fn(async () => IMPORT_ROW);
+  const add = vi.fn(async () => undefined);
+  const findFirst = vi.fn(async () => latest);
+  const tx = {
+    exchangeRate: { create },
+    $executeRawUnsafe: vi.fn(async () => 1),
+  };
+  const prisma = {
+    exchangeRate: { findFirst },
+    $transaction: vi.fn(async (callback: (client: typeof tx) => Promise<unknown>) =>
+      callback(tx),
+    ),
+  } as unknown as PrismaService;
+  const service = new RatesService(prisma, {
+    baseCurrency: 'SYP',
+    outbox: { add } as never,
+    now: () => NOW,
+  });
+  return { service, create, add, findFirst };
+}
+
+describe('RatesService.importRate', () => {
+  it('records an IMPORTED row and publishes the updated event in one transaction', async () => {
+    const { service, create, add } = importService(null);
+
+    const result = await service.importRate({
+      currency: 'USD',
+      rate: '14250',
+      actorId: IMPORT_ACTOR,
+    });
+
+    expect(result).toEqual({
+      changed: true,
+      rate: {
+        currency: 'USD',
+        rate: '14250',
+        effectiveAt: NOW.toISOString(),
+      },
+    });
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        currency: 'USD',
+        rate: '14250',
+        effectiveAt: NOW,
+        source: 'IMPORTED',
+        createdBy: IMPORT_ACTOR,
+      },
+    });
+    expect(add).toHaveBeenCalledTimes(1);
+    const [tx, envelope, scope] = add.mock.calls[0] as [
+      unknown,
+      {
+        type: string;
+        producer: string;
+        actor: { userId: string };
+        data: Record<string, string>;
+      },
+      { aggregateType: string; aggregateId: string },
+    ];
+    expect(tx).toBeDefined();
+    expect(envelope).toMatchObject({
+      type: FINANCE_EXCHANGE_RATE_UPDATED_EVENT,
+      producer: 'finance',
+      actor: { userId: IMPORT_ACTOR },
+      data: {
+        currency: 'USD',
+        rate: '14250',
+        effectiveAt: NOW.toISOString(),
+      },
+    });
+    expect(scope).toEqual({
+      aggregateType: 'ExchangeRate',
+      aggregateId: IMPORT_ROW.id,
+    });
+  });
+
+  it('does not write or publish when the current rate already equals the fetched one', async () => {
+    const { service, create, add } = importService(IMPORT_ROW);
+
+    const result = await service.importRate({
+      currency: 'USD',
+      rate: '14250.000000',
+      actorId: IMPORT_ACTOR,
+    });
+
+    expect(result.changed).toBe(false);
+    expect(result.rate.rate).toBe('14250');
+    expect(create).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('records a new row when the fetched rate moved', async () => {
+    const { service, create, add } = importService(IMPORT_ROW);
+
+    const result = await service.importRate({
+      currency: 'USD',
+      rate: '14300',
+      actorId: IMPORT_ACTOR,
+    });
+
+    expect(result.changed).toBe(true);
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ rate: '14300', source: 'IMPORTED' }),
+    });
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to import a rate for the base currency', async () => {
+    const { service, create } = importService(null);
+
+    await expect(
+      service.importRate({ currency: 'SYP', rate: '1', actorId: IMPORT_ACTOR }),
+    ).rejects.toThrow(/base currency/);
+    expect(create).not.toHaveBeenCalled();
   });
 });

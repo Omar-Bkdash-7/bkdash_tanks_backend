@@ -144,7 +144,9 @@ export function signIn(email = ADMIN_EMAIL) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const asked = post('/v1/auth/otp/request', { email });
     if (asked.status !== 202 && asked.status !== 200 && asked.status !== 429) {
-      throw new Error(`the OTP request answered ${asked.status}: ${String(asked.body).slice(0, 160)}`);
+      throw new Error(
+        `the OTP request answered ${asked.status}: ${String(asked.body).slice(0, 160)}`,
+      );
     }
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
@@ -196,6 +198,7 @@ export function prepareSale(token, options = {}) {
       type: 'FINISHED_GOOD',
       name: 'Load test tank',
       unitCode: 'PCS',
+      imageKey: `items/${sku}.png`,
       tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
     },
     token,

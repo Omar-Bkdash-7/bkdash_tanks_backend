@@ -23,14 +23,24 @@ projects.
 
 | Service | Container | Port | Notes |
 |---|---|---|---|
-| `gateway` | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | Only published app port |
+| `gateway` | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | Only published app port; waits for all services |
 | `auth` | `bkdash-auth` | internal `3000` | Talks to PostgreSQL, Redis and RabbitMQ |
 | `notification` | `bkdash-notification` | internal `3000` | Sends OTP and alert email through Mailpit or SMTP |
-| `apps-migrate` | `bkdash-migrate` | — | One-shot job applying auth and notification migrations |
-| `apps` build target | `bkdash/migrate:local` | — | Built from the `migrate` Dockerfile stage |
+| `inventory` | `bkdash-inventory` | internal `3000` | Catalog, stock and item images (Supabase or MinIO) |
+| `procurement` | `bkdash-procurement` | internal `3000` | Suppliers, purchases and payments |
+| `production` | `bkdash-production` | internal `3000` | Equipment, recipes, runs, fuel and reports |
+| `sales` | `bkdash-sales` | internal `3000` | Customers, orders, invoices and returns |
+| `hr` | `bkdash-hr` | internal `3000` | Workers, attendance and payroll |
+| `finance` | `bkdash-finance` | internal `3000` | Accounts, expenses, transfers and reports |
+| `apps-migrate` | `bkdash-migrate` | — | One-shot job applying migrations for all eight service databases |
 
-The remaining domain services (`inventory`, `procurement`, `production`,
-`sales`, `hr`, `finance`) run from source or on Kubernetes.
+The six domain services (`inventory`, `procurement`, `production`, `sales`,
+`hr`, `finance`) talk to the gateway over RabbitMQ. They start after
+`apps-migrate` completes and report healthy before the gateway starts, so a
+fresh `docker compose --profile apps up -d` serves data without running the
+domain services from source. `inventory` reads the optional Supabase keys from
+the repo-root `.env` (when it exists) and falls back to the compose MinIO
+service otherwise.
 
 ## Quick start
 
@@ -68,8 +78,10 @@ All five infrastructure services should report healthy.
 docker compose --profile apps up -d --build
 ```
 
-The migration job runs first. `auth` and `notification` start after it
-completes. Verify:
+The migration job runs first and applies every service's committed migrations
+(`auth`, `inventory`, `notification`, `procurement`, `production`, `sales`,
+`hr`, `finance`), including the domain services that run from source. `auth`
+and `notification` start after it completes. Verify:
 
 ```bash
 curl http://localhost:8081/health/live
@@ -99,10 +111,12 @@ Bucket:     bkdash-item-images (created on first image upload, stays private)
 ```
 
 Use container names (`postgres`, `rabbitmq`, `redis`, `minio`, `mailpit`) inside
-the Compose network. Services that store item images (inventory) need
-`MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` and
-`MINIO_PUBLIC_ENDPOINT` (`http://localhost:9000` for signed links read by a
-browser).
+the Compose network. Services that store item images (inventory) use the local
+MinIO stack through `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`
+and `MINIO_PUBLIC_ENDPOINT` (`http://localhost:9000` for signed links read by a
+browser). Setting `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the
+inventory service's environment prefers Supabase Storage over MinIO instead
+(see `docs/runbooks/item-images-supabase.md`).
 
 ## Email delivery
 
@@ -218,6 +232,7 @@ ports and bucket name (`MINIO_PORT`, `MINIO_CONSOLE_PORT`, `MINIO_ACCESS_KEY`,
 | `AUTH_OTP_PEPPER` / JWT variable missing | Required app secret is unset | Set it in `deploy/compose/.env` |
 | Mailpit empty | Notification not running or SMTP mode active | Check logs; unset SMTP credentials for Mailpit mode |
 | Init script did not run | Data volume already exists | `npm run infra:reset`, then start again |
+| Postgres exits 127 with `Are you trying to mount a directory onto a file` | Docker Desktop kept a stale single-file bind mount for `init-postgres.sh` across a restart | Recreate only Postgres: `docker compose --profile apps up -d --force-recreate --no-deps postgres`. The named data volume is kept. Auth then reports `Can't reach database server at postgres` and the gateway answers 502 on `/v1/auth/refresh` until the database is reachable again |
 
 ## Production notes
 

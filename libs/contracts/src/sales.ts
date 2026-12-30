@@ -807,6 +807,13 @@ export const orderCreateMessageSchema = z
     currency: salesCurrencySchema,
     /** Required (and > 0) when the currency is not the base one. */
     fxRate: fxRateSchema.optional(),
+    /**
+     * Internal, gateway-injected: the current official rate (BASE per one
+     * SECONDARY unit) used to convert price-list tiers between the two
+     * configured currencies. Never accepted from an HTTP client; the document
+     * `fxRate` above remains the rate the document itself is accounted at.
+     */
+    conversionRate: fxRateSchema.optional(),
     /** Defaults to today (UTC) — the gateway sends the factory day. */
     orderDate: businessDateSchema.optional(),
     requestedDeliveryDate: businessDateSchema.optional(),
@@ -1102,6 +1109,12 @@ export const invoiceCreateMessageSchema = z
     customerPhone: z.string().trim().min(6).max(20).optional(),
     currency: salesCurrencySchema.optional(),
     fxRate: fxRateSchema.optional(),
+    /**
+     * Internal, gateway-injected: the current official rate (BASE per one
+     * SECONDARY unit) used to convert price-list tiers between the two
+     * configured currencies. Never accepted from an HTTP client.
+     */
+    conversionRate: fxRateSchema.optional(),
     /** Defaults to the factory calendar day (FACTORY_TIMEZONE). */
     invoiceDate: businessDateSchema.optional(),
     /** Defaults to the customer's payment terms, when it has any. */
@@ -1560,6 +1573,12 @@ export const cashSaleCreateMessageSchema = z
     customerPhone: z.string().trim().min(6).max(20).optional(),
     currency: salesCurrencySchema,
     fxRate: fxRateSchema.optional(),
+    /**
+     * Internal, gateway-injected: the current official rate (BASE per one
+     * SECONDARY unit) used to convert price-list tiers between the two
+     * configured currencies. Never accepted from an HTTP client.
+     */
+    conversionRate: fxRateSchema.optional(),
     /** Defaults to the factory calendar day (FACTORY_TIMEZONE). */
     invoiceDate: businessDateSchema.optional(),
     dueDate: businessDateSchema.optional(),
@@ -2453,7 +2472,19 @@ export type CatalogItem = z.infer<typeof catalogItemSchema>;
 export const catalogItemsMessageSchema = z
   .object({
     customerId: z.uuid(),
+    /**
+     * Preferred currency; an item without a row in it is converted from the
+     * other configured currency when the current rate is supplied, or falls
+     * back to the deployment's base currency (or its first priced currency)
+     * when no rate is known.
+     */
     currency: salesCurrencySchema.optional(),
+    /**
+     * Internal, gateway-injected: the current official rate (BASE per one
+     * SECONDARY unit) used to convert tiers between the two configured
+     * currencies. Never accepted from an HTTP query.
+     */
+    conversionRate: fxRateSchema.optional(),
     /** Matches the SKU or the name. */
     search: z.string().trim().min(1).max(120).optional(),
     limit: z.int().min(1).max(200).default(100),

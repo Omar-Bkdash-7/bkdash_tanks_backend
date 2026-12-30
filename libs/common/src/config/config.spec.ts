@@ -21,6 +21,11 @@ describe('loadConfig (schema-validated, fail fast)', () => {
       payrollOvertimeCoefficient: 1.5,
       money: { amountDecimals: 2, priceDecimals: 6, quantityDecimals: 3 },
       pagination: { defaultLimit: 50, maxLimit: 200 },
+      exchangeRateImport: {
+        enabled: true,
+        url: 'https://sse.sp-today.com/snapshot',
+        intervalSeconds: 300,
+      },
     });
     expect(Object.isFrozen(config)).toBe(true);
   });
@@ -119,6 +124,29 @@ describe('loadConfig (schema-validated, fail fast)', () => {
     expect(config.logLevel).toBe('info');
     expect(config.factoryTimezone).toBe('UTC');
     expect(config.payrollOvertimeCoefficient).toBe(1.5);
+  });
+
+  it('reads the exchange-rate import settings and validates their bounds', () => {
+    const config = loadConfig({
+      ...validEnv,
+      EXCHANGE_RATE_IMPORT_ENABLED: 'false',
+      EXCHANGE_RATE_IMPORT_URL: 'https://rates.example.test/snapshot',
+      EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS: '60',
+    });
+    expect(config.exchangeRateImport).toEqual({
+      enabled: false,
+      url: 'https://rates.example.test/snapshot',
+      intervalSeconds: 60,
+    });
+    expect(() =>
+      loadConfig({ ...validEnv, EXCHANGE_RATE_IMPORT_ENABLED: 'yes' }),
+    ).toThrow(/EXCHANGE_RATE_IMPORT_ENABLED/);
+    expect(() =>
+      loadConfig({ ...validEnv, EXCHANGE_RATE_IMPORT_URL: 'not-a-url' }),
+    ).toThrow(/EXCHANGE_RATE_IMPORT_URL/);
+    expect(() =>
+      loadConfig({ ...validEnv, EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS: '10' }),
+    ).toThrow(/EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS/);
   });
 
   it('rejects a non-integer PORT', () => {

@@ -1,5 +1,9 @@
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { computeOrderTotals } from '../orders/order-totals.js';
+import {
+  convertPriceAmount,
+  otherConfiguredCurrency,
+} from './currency-conversion.js';
 import type { OrderItemsResolver } from './order-items-resolver.js';
 import { resolvePrice, type PriceTier } from './price-resolution.js';
 
@@ -12,6 +16,12 @@ import { resolvePrice, type PriceTier } from './price-resolution.js';
  *   `sales:override-price`; every other line is priced from the customer's
  *   list — or the default list when the customer has none — by the highest
  *   `minQty` the quantity reaches, in the document currency;
+ * - an explicit tier in the document currency wins. When the item has no tier
+ *   in that currency, a tier in the OTHER configured currency is converted
+ *   with the gateway-injected current official `conversionRate` (base units
+ *   per one secondary unit, ROUND_HALF_UP at the document currency's
+ *   decimals). Without a rate the line has no price: the service never
+ *   guesses;
  * - no applicable price is `no_price`, never a guessed zero;
  * - the item's SKU, name and unit are resolved from inventory and snapshotted
  *   on the line, so the document prints what it was sold as even after a
@@ -57,6 +67,13 @@ export interface DocumentPricingInput {
   customer: { priceListId: string | null };
   currency: string;
   lines: readonly DocumentLineInput[];
+  /**
+   * The current official rate, BASE per one SECONDARY unit, injected by the
+   * gateway from finance's rate. Used only to convert a price-list tier from
+   * the other configured currency; a missing rate makes such a line
+   * `no_price`.
+   */
+  conversionRate?: string;
   discountAmount?: string;
   deliveryFee?: string;
   taxAmount?: string;
@@ -98,6 +115,7 @@ export async function priceDocumentLines(
   if (priced.length > 0 && priceListId === null) {
     return { ok: false, reason: 'no_price' };
   }
+  const otherCurrency = otherConfiguredCurrency(input.currency);
   const tiers: PriceTier[] =
     priced.length === 0 || priceListId === null
       ? []
@@ -105,7 +123,10 @@ export async function priceDocumentLines(
           await deps.prisma.priceListItem.findMany({
             where: {
               priceListId,
-              currency: input.currency,
+              currency:
+                otherCurrency === null
+                  ? input.currency
+                  : { in: [input.currency, otherCurrency] },
               itemId: { in: [...new Set(priced.map((line) => line.itemId))] },
             },
           })
@@ -127,10 +148,32 @@ export async function priceDocumentLines(
       currency: input.currency,
       quantity: line.quantity,
     });
-    if (resolved === null) {
+    if (resolved !== null) {
+      unitPrices.push(resolved.unitPrice);
+      continue;
+    }
+    // No explicit tier in the document currency: convert the tier of the
+    // other configured currency at the current official rate, or refuse.
+    let converted: string | null = null;
+    if (otherCurrency !== null) {
+      const source = resolvePrice(tiers, {
+        itemId: line.itemId,
+        currency: otherCurrency,
+        quantity: line.quantity,
+      });
+      if (source !== null) {
+        converted = convertPriceAmount(
+          source.unitPrice,
+          otherCurrency,
+          input.currency,
+          input.conversionRate,
+        );
+      }
+    }
+    if (converted === null) {
       return { ok: false, reason: 'no_price' };
     }
-    unitPrices.push(resolved.unitPrice);
+    unitPrices.push(converted);
   }
 
   const totals = computeOrderTotals({

@@ -121,6 +121,24 @@ spec:
             # http://localhost:8080 and the media HTTPRoute.
             - name: MINIO_PUBLIC_ENDPOINT
               value: "http://minio:9000"
+
+            # --- optional Supabase Storage override (preferred when both are
+            # set). Optional refs keep MinIO-only clusters booting when the
+            # secret does not carry them (docs/runbooks/item-images-supabase.md).
+            - name: SUPABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bkdash-infra
+                  key: SUPABASE_URL
+                  optional: true
+            - name: SUPABASE_SERVICE_ROLE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bkdash-infra
+                  key: SUPABASE_SERVICE_ROLE_KEY
+                  optional: true
+            - name: SUPABASE_STORAGE_BUCKET
+              value: "bkdash-item-images"
           startupProbe:
             httpGet:
               path: /health/live

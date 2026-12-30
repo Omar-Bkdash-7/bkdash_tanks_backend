@@ -72,6 +72,11 @@
       "en": "The category is still used by items",
       "ar": "الفئة مستخدمة في أصناف"
     },
+    "category_not_allowed": {
+      "status": 422,
+      "en": "The category is not set for this item type",
+      "ar": "الفئة غير محددة لنوع الصنف"
+    },
     "credit_limit_exceeded": {
       "status": 409,
       "en": "Credit limit exceeded",
@@ -231,6 +236,11 @@
       "status": 400,
       "en": "A required header is missing or invalid",
       "ar": "عنوان مطلوب مفقود أو غير صالح"
+    },
+    "image_required": {
+      "status": 422,
+      "en": "An item needs an image before it can be saved",
+      "ar": "يحتاج الصنف إلى صورة قبل حفظه"
     },
     "inactive_account": {
       "status": 422,
@@ -681,6 +691,11 @@
       "status": 409,
       "en": "The unit cannot be changed after creation",
       "ar": "لا يمكن تغيير الوحدة بعد إنشائها"
+    },
+    "unit_not_allowed": {
+      "status": 422,
+      "en": "The unit is not set for this item type",
+      "ar": "الوحدة غير محددة لنوع الصنف"
     },
     "unknown_account": {
       "status": 422,

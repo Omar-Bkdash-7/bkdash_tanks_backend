@@ -7,10 +7,11 @@
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| code | str(10) PK | KG, TON, L, PCS |
+| code | str(10) PK | KG, TON, L, PCS. Created upper-case; immutable through the API. |
 | name | str(40) | |
 | nameEn | str(40)? | |
 | kind | enum UnitKind | WEIGHT, VOLUME, COUNT, LENGTH |
+| itemTypes | enum ItemType[] = [] | Item types the unit is offered for; empty means every type. |
 
 ### `item_categories`
 
@@ -19,6 +20,7 @@
 | id | uuid PK | |
 | name | str(80) | |
 | nameEn | str(80)? | |
+| itemType | enum ItemType? | Restricts the category to one item type; null means every type. |
 | sortOrder | int = 0 | |
 | isActive | bool = true | |
 | `<audit>` | | |
@@ -39,7 +41,7 @@
 | groupCode | str(40)? | Product family used to group capacities and colors in the UI. |
 | minStockLevel | dec(18,3)? | Low-stock threshold. |
 | allowNegative | bool | Default true for materials and fuel, false for finished goods and accessories. |
-| imageKey | str(200)? | Key in the private object store (MinIO); reads use short-lived signed links. |
+| imageKey | str(200)? | Key in the private object store (Supabase Storage preferred, MinIO fallback); required on create, nullable only for legacy rows. Reads use short-lived signed links. |
 | isActive | bool = true | |
 | version | int = 1 | |
 | `<audit>` | | |

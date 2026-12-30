@@ -22,15 +22,8 @@ import {
 import type { RpcHandlerContext } from '@bkdash/messaging';
 import { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
-import {
-  removeStoredImage,
-  signImageUrl,
-  storeUploadedImage,
-} from './image-upload.js';
-import {
-  DisabledItemImageStorage,
-  type ItemImageStorage,
-} from './item-image.storage.js';
+import { removeStoredImage, signImageUrl, storeUploadedImage } from './image-upload.js';
+import { DisabledItemImageStorage, type ItemImageStorage } from './item-image.storage.js';
 
 /** Structural surface the catalogue needs (a client or a transaction). */
 type DbClient = Pick<
@@ -51,14 +44,23 @@ type ItemUpdateDecision =
       ok: false;
       reason:
         | 'not_found'
+        | 'image_required'
         | 'version_conflict'
         | 'sku_immutable'
         | 'unit_immutable'
         | 'unknown_unit'
         | 'unknown_category'
+        | 'unit_not_allowed'
+        | 'category_not_allowed'
         | 'tank_spec_required'
         | 'tank_spec_not_allowed';
     };
+
+/** What archive decided inside its transaction. */
+type ItemArchiveOutcome = {
+  item: ItemWithRelations;
+  previousImageKey: string | null;
+};
 
 /** What every snapshot needs beside the item row itself. */
 export const ITEM_INCLUDE = {
@@ -134,18 +136,10 @@ export function toItemSnapshot(
             // Absent optional columns stay absent on the wire, the way the
             // design declares them (`?`), instead of leaking `null`.
             ...(item.tankSpec.layers === null ? {} : { layers: item.tankSpec.layers }),
-            ...(item.tankSpec.heightMm === null
-              ? {}
-              : { heightMm: item.tankSpec.heightMm }),
-            ...(item.tankSpec.diameterMm === null
-              ? {}
-              : { diameterMm: item.tankSpec.diameterMm }),
-            ...(item.tankSpec.lengthMm === null
-              ? {}
-              : { lengthMm: item.tankSpec.lengthMm }),
-            ...(item.tankSpec.widthMm === null
-              ? {}
-              : { widthMm: item.tankSpec.widthMm }),
+            ...(item.tankSpec.heightMm === null ? {} : { heightMm: item.tankSpec.heightMm }),
+            ...(item.tankSpec.diameterMm === null ? {} : { diameterMm: item.tankSpec.diameterMm }),
+            ...(item.tankSpec.lengthMm === null ? {} : { lengthMm: item.tankSpec.lengthMm }),
+            ...(item.tankSpec.widthMm === null ? {} : { widthMm: item.tankSpec.widthMm }),
             ...(item.tankSpec.weightKg === null
               ? {}
               : { weightKg: item.tankSpec.weightKg.toString() }),
@@ -156,16 +150,12 @@ export function toItemSnapshot(
   };
 }
 
-function uniqueViolationReason(
-  error: unknown,
-): 'duplicate_sku' | 'duplicate_barcode' | null {
+function uniqueViolationReason(error: unknown): 'duplicate_sku' | 'duplicate_barcode' | null {
   const code = (error as { code?: unknown }).code;
   if (code !== 'P2002') {
     return null;
   }
-  const target = String(
-    (error as { meta?: { target?: unknown } }).meta?.target ?? '',
-  );
+  const target = String((error as { meta?: { target?: unknown } }).meta?.target ?? '');
   return target.includes('barcode') ? 'duplicate_barcode' : 'duplicate_sku';
 }
 
@@ -208,7 +198,7 @@ export class ItemsService {
   }
 
   private removeImage(imageKey: string | null): Promise<void> {
-    // The item row already points at the new image (or none); a leftover
+    // The item row already points at the replacement image; a leftover
     // object is invisible to every client and must not fail the write.
     return removeStoredImage(this.storage, imageKey);
   }
@@ -219,26 +209,31 @@ export class ItemsService {
   ): Promise<ItemCreateResponse> {
     const unit = await this.prisma.unit.findUnique({
       where: { code: message.unitCode },
-      select: { code: true },
+      select: { code: true, itemTypes: true },
     });
     if (unit === null) {
       return { ok: false, reason: 'unknown_unit' };
     }
+    if (unit.itemTypes.length > 0 && !unit.itemTypes.includes(message.type)) {
+      return { ok: false, reason: 'unit_not_allowed' };
+    }
     if (message.categoryId !== undefined) {
       const category = await this.prisma.itemCategory.findUnique({
         where: { id: message.categoryId },
-        select: { id: true },
+        select: { id: true, itemType: true },
       });
       if (category === null) {
         return { ok: false, reason: 'unknown_category' };
+      }
+      if (category.itemType !== null && category.itemType !== message.type) {
+        return { ok: false, reason: 'category_not_allowed' };
       }
     }
 
     // Business default by type (the design's rule), unless the caller says
     // otherwise explicitly.
     const allowNegative =
-      message.allowNegative ??
-      (message.type === 'RAW_MATERIAL' || message.type === 'CONSUMABLE');
+      message.allowNegative ?? (message.type === 'RAW_MATERIAL' || message.type === 'CONSUMABLE');
 
     let created: ItemWithRelations | undefined;
     try {
@@ -250,23 +245,17 @@ export class ItemsService {
             type: message.type,
             name: message.name,
             ...(message.nameEn === undefined ? {} : { nameEn: message.nameEn }),
-            ...(message.description === undefined
-              ? {}
-              : { description: message.description }),
+            ...(message.description === undefined ? {} : { description: message.description }),
             ...(message.categoryId === undefined
               ? {}
               : { category: { connect: { id: message.categoryId } } }),
             unit: { connect: { code: message.unitCode } },
-            ...(message.groupCode === undefined
-              ? {}
-              : { groupCode: message.groupCode }),
+            ...(message.groupCode === undefined ? {} : { groupCode: message.groupCode }),
             ...(message.minStockLevel === undefined
               ? {}
               : { minStockLevel: message.minStockLevel }),
             allowNegative,
-            ...(message.imageKey === undefined
-              ? {}
-              : { imageKey: message.imageKey }),
+            imageKey: message.imageKey,
             createdBy: message.actor.userId,
             ...(message.tankSpec === undefined
               ? {}
@@ -315,151 +304,149 @@ export class ItemsService {
   ): Promise<ItemUpdateResponse> {
     let outcome: ItemUpdateDecision;
     try {
-      outcome = await this.prisma.$transaction(
-        async (tx): Promise<ItemUpdateDecision> => {
-          // The row is locked before it is decided on: the checks below must
-          // read the truth at commit time, not at request time. The lock also
-          // serialises against the movement engine — its INSERT takes a KEY
-          // SHARE on this row for the foreign key, which FOR UPDATE excludes —
-          // so a first movement cannot land between the immutability check
-          // and the commit, and two concurrent updates with the same
-          // expectedVersion cannot both pass.
-          await tx.$queryRawUnsafe(
-            `SELECT id FROM items WHERE id = $1::uuid FOR UPDATE`,
-            message.itemId,
-          );
-          const item = await tx.item.findUnique({
-            where: { id: message.itemId },
-            include: { ...ITEM_INCLUDE, _count: { select: { movements: true } } },
+      outcome = await this.prisma.$transaction(async (tx): Promise<ItemUpdateDecision> => {
+        // The row is locked before it is decided on: the checks below must
+        // read the truth at commit time, not at request time. The lock also
+        // serialises against the movement engine — its INSERT takes a KEY
+        // SHARE on this row for the foreign key, which FOR UPDATE excludes —
+        // so a first movement cannot land between the immutability check
+        // and the commit, and two concurrent updates with the same
+        // expectedVersion cannot both pass.
+        await tx.$queryRawUnsafe(
+          `SELECT id FROM items WHERE id = $1::uuid FOR UPDATE`,
+          message.itemId,
+        );
+        const item = await tx.item.findUnique({
+          where: { id: message.itemId },
+          include: { ...ITEM_INCLUDE, _count: { select: { movements: true } } },
+        });
+        if (item === null) {
+          return { ok: false, reason: 'not_found' };
+        }
+        // A legacy row created before the image rule can only be saved when
+        // this update supplies an image; other fields cannot be edited alone.
+        if (item.imageKey === null && message.imageKey === undefined) {
+          return { ok: false, reason: 'image_required' };
+        }
+        if (message.expectedVersion !== undefined && message.expectedVersion !== item.version) {
+          return { ok: false, reason: 'version_conflict' };
+        }
+
+        // Rule 2: a SKU or unit that already fed the ledger stays.
+        const hasMovements = item._count.movements > 0;
+        if (hasMovements && message.sku !== undefined && message.sku !== item.sku) {
+          return { ok: false, reason: 'sku_immutable' };
+        }
+        if (hasMovements && message.unitCode !== undefined && message.unitCode !== item.unitCode) {
+          return { ok: false, reason: 'unit_immutable' };
+        }
+
+        if (message.unitCode !== undefined) {
+          const unit = await tx.unit.findUnique({
+            where: { code: message.unitCode },
+            select: { code: true, itemTypes: true },
           });
-          if (item === null) {
-            return { ok: false, reason: 'not_found' };
+          if (unit === null) {
+            return { ok: false, reason: 'unknown_unit' };
           }
-          if (
-            message.expectedVersion !== undefined &&
-            message.expectedVersion !== item.version
-          ) {
-            return { ok: false, reason: 'version_conflict' };
+          if (unit.itemTypes.length > 0 && !unit.itemTypes.includes(item.type)) {
+            return { ok: false, reason: 'unit_not_allowed' };
           }
-
-          // Rule 2: a SKU or unit that already fed the ledger stays.
-          const hasMovements = item._count.movements > 0;
-          if (
-            hasMovements &&
-            message.sku !== undefined &&
-            message.sku !== item.sku
-          ) {
-            return { ok: false, reason: 'sku_immutable' };
-          }
-          if (
-            hasMovements &&
-            message.unitCode !== undefined &&
-            message.unitCode !== item.unitCode
-          ) {
-            return { ok: false, reason: 'unit_immutable' };
-          }
-
-          if (message.unitCode !== undefined) {
-            const unit = await tx.unit.findUnique({
-              where: { code: message.unitCode },
-              select: { code: true },
-            });
-            if (unit === null) {
-              return { ok: false, reason: 'unknown_unit' };
-            }
-          }
-          if (message.categoryId !== undefined && message.categoryId !== null) {
-            const category = await tx.itemCategory.findUnique({
-              where: { id: message.categoryId },
-              select: { id: true },
-            });
-            if (category === null) {
-              return { ok: false, reason: 'unknown_category' };
-            }
-          }
-
-          // Tank specs belong to a FINISHED_GOOD and only to one.
-          if (message.tankSpec === null && item.type === 'FINISHED_GOOD') {
-            return { ok: false, reason: 'tank_spec_required' };
-          }
-          if (
-            message.tankSpec !== undefined &&
-            message.tankSpec !== null &&
-            item.type !== 'FINISHED_GOOD'
-          ) {
-            return { ok: false, reason: 'tank_spec_not_allowed' };
-          }
-
-          const data: Prisma.ItemUpdateInput = {
-            updatedBy: message.actor.userId,
-            version: { increment: 1 },
-          };
-          if (message.sku !== undefined) data.sku = message.sku;
-          if (message.barcode !== undefined) data.barcode = message.barcode;
-          if (message.name !== undefined) data.name = message.name;
-          if (message.nameEn !== undefined) data.nameEn = message.nameEn;
-          if (message.description !== undefined) {
-            data.description = message.description;
-          }
-          if (message.groupCode !== undefined) data.groupCode = message.groupCode;
-          if (message.minStockLevel !== undefined) {
-            data.minStockLevel = message.minStockLevel;
-          }
-          if (message.allowNegative !== undefined) {
-            data.allowNegative = message.allowNegative;
-          }
-          if (message.imageKey !== undefined) data.imageKey = message.imageKey;
-          if (message.categoryId !== undefined) {
-            data.category =
-              message.categoryId === null
-                ? { disconnect: true }
-                : { connect: { id: message.categoryId } };
-          }
-          if (message.unitCode !== undefined) {
-            data.unit = { connect: { code: message.unitCode } };
-          }
-
-          if (message.tankSpec === null) {
-            if (item.tankSpec !== null) {
-              await tx.tankSpec.delete({ where: { itemId: item.id } });
-            }
-          } else if (message.tankSpec !== undefined) {
-            const columns = tankSpecColumns(message.tankSpec);
-            await tx.tankSpec.upsert({
-              where: { itemId: item.id },
-              create: { itemId: item.id, ...columns },
-              update: columns,
-            });
-          }
-
-          const updated = await tx.item.update({
-            where: { id: item.id },
-            data,
-            include: ITEM_INCLUDE,
+        }
+        if (message.categoryId !== undefined && message.categoryId !== null) {
+          const category = await tx.itemCategory.findUnique({
+            where: { id: message.categoryId },
+            select: { id: true, itemType: true },
           });
-          await this.outbox.add(
-            tx,
-            makeEventEnvelope({
-              type: INVENTORY_ITEM_CHANGED_EVENT,
-              version: 1,
-              producer: 'inventory',
-              occurredAt: new Date().toISOString(),
-              correlationId: ctx.correlationId ?? newEventId(),
-              actor: { userId: message.actor.userId },
-              data: {
-                itemId: updated.id,
-                changeType: 'UPDATED',
-                sku: updated.sku,
-                name: updated.name,
-                type: updated.type,
-                unitCode: updated.unitCode,
-              },
-            }),
-            { aggregateType: 'Item', aggregateId: updated.id },
-          );
-          return { ok: true, item: updated, previousImageKey: item.imageKey };
-        },
-      );
+          if (category === null) {
+            return { ok: false, reason: 'unknown_category' };
+          }
+          if (category.itemType !== null && category.itemType !== item.type) {
+            return { ok: false, reason: 'category_not_allowed' };
+          }
+        }
+
+        // Tank specs belong to a FINISHED_GOOD and only to one.
+        if (message.tankSpec === null && item.type === 'FINISHED_GOOD') {
+          return { ok: false, reason: 'tank_spec_required' };
+        }
+        if (
+          message.tankSpec !== undefined &&
+          message.tankSpec !== null &&
+          item.type !== 'FINISHED_GOOD'
+        ) {
+          return { ok: false, reason: 'tank_spec_not_allowed' };
+        }
+
+        const data: Prisma.ItemUpdateInput = {
+          updatedBy: message.actor.userId,
+          version: { increment: 1 },
+        };
+        if (message.sku !== undefined) data.sku = message.sku;
+        if (message.barcode !== undefined) data.barcode = message.barcode;
+        if (message.name !== undefined) data.name = message.name;
+        if (message.nameEn !== undefined) data.nameEn = message.nameEn;
+        if (message.description !== undefined) {
+          data.description = message.description;
+        }
+        if (message.groupCode !== undefined) data.groupCode = message.groupCode;
+        if (message.minStockLevel !== undefined) {
+          data.minStockLevel = message.minStockLevel;
+        }
+        if (message.allowNegative !== undefined) {
+          data.allowNegative = message.allowNegative;
+        }
+        if (message.imageKey !== undefined) data.imageKey = message.imageKey;
+        if (message.categoryId !== undefined) {
+          data.category =
+            message.categoryId === null
+              ? { disconnect: true }
+              : { connect: { id: message.categoryId } };
+        }
+        if (message.unitCode !== undefined) {
+          data.unit = { connect: { code: message.unitCode } };
+        }
+
+        if (message.tankSpec === null) {
+          if (item.tankSpec !== null) {
+            await tx.tankSpec.delete({ where: { itemId: item.id } });
+          }
+        } else if (message.tankSpec !== undefined) {
+          const columns = tankSpecColumns(message.tankSpec);
+          await tx.tankSpec.upsert({
+            where: { itemId: item.id },
+            create: { itemId: item.id, ...columns },
+            update: columns,
+          });
+        }
+
+        const updated = await tx.item.update({
+          where: { id: item.id },
+          data,
+          include: ITEM_INCLUDE,
+        });
+        await this.outbox.add(
+          tx,
+          makeEventEnvelope({
+            type: INVENTORY_ITEM_CHANGED_EVENT,
+            version: 1,
+            producer: 'inventory',
+            occurredAt: new Date().toISOString(),
+            correlationId: ctx.correlationId ?? newEventId(),
+            actor: { userId: message.actor.userId },
+            data: {
+              itemId: updated.id,
+              changeType: 'UPDATED',
+              sku: updated.sku,
+              name: updated.name,
+              type: updated.type,
+              unitCode: updated.unitCode,
+            },
+          }),
+          { aggregateType: 'Item', aggregateId: updated.id },
+        );
+        return { ok: true, item: updated, previousImageKey: item.imageKey };
+      });
     } catch (error) {
       const reason = uniqueViolationReason(error);
       if (reason !== null) {
@@ -469,10 +456,7 @@ export class ItemsService {
     }
 
     if (outcome.ok) {
-      if (
-        outcome.previousImageKey !== null &&
-        outcome.previousImageKey !== outcome.item.imageKey
-      ) {
+      if (outcome.previousImageKey !== null && outcome.previousImageKey !== outcome.item.imageKey) {
         await this.removeImage(outcome.previousImageKey);
       }
       return { ok: true, item: await this.snapshotOf(outcome.item) };
@@ -503,59 +487,64 @@ export class ItemsService {
     // publishes, the other re-reads an inactive row under the same lock and
     // answers the end state with no event (the redelivered-message case,
     // at speed).
-    const archived: ItemWithRelations | null = await this.prisma.$transaction(
-      async (tx) => {
-        await tx.$queryRawUnsafe(
-          `SELECT id FROM items WHERE id = $1::uuid FOR UPDATE`,
-          message.itemId,
-        );
-        const item = await tx.item.findUnique({
-          where: { id: message.itemId },
-          include: ITEM_INCLUDE,
-        });
-        if (item === null) {
-          return null; // deleted underneath the fast-path read
-        }
-        if (!item.isActive) {
-          return item;
-        }
-        const updated = await tx.item.update({
-          where: { id: item.id },
+    const archived: ItemArchiveOutcome | null = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(
+        `SELECT id FROM items WHERE id = $1::uuid FOR UPDATE`,
+        message.itemId,
+      );
+      const item = await tx.item.findUnique({
+        where: { id: message.itemId },
+        include: ITEM_INCLUDE,
+      });
+      if (item === null) {
+        return null; // deleted underneath the fast-path read
+      }
+      if (!item.isActive) {
+        return { item, previousImageKey: null };
+      }
+      const updated = await tx.item.update({
+        where: { id: item.id },
+        data: {
+          isActive: false,
+          // Archiving removes the item from the catalogue, so its picture is
+          // cleared in the same commit; the stored object is deleted after
+          // commit like an update's replaced image.
+          imageKey: null,
+          updatedBy: message.actor.userId,
+          version: { increment: 1 },
+        },
+        include: ITEM_INCLUDE,
+      });
+      await this.outbox.add(
+        tx,
+        makeEventEnvelope({
+          type: INVENTORY_ITEM_CHANGED_EVENT,
+          version: 1,
+          producer: 'inventory',
+          occurredAt: new Date().toISOString(),
+          correlationId: ctx.correlationId ?? newEventId(),
+          actor: { userId: message.actor.userId },
           data: {
-            isActive: false,
-            updatedBy: message.actor.userId,
-            version: { increment: 1 },
+            itemId: updated.id,
+            changeType: 'ARCHIVED',
+            sku: updated.sku,
+            name: updated.name,
+            type: updated.type,
+            unitCode: updated.unitCode,
           },
-          include: ITEM_INCLUDE,
-        });
-        await this.outbox.add(
-          tx,
-          makeEventEnvelope({
-            type: INVENTORY_ITEM_CHANGED_EVENT,
-            version: 1,
-            producer: 'inventory',
-            occurredAt: new Date().toISOString(),
-            correlationId: ctx.correlationId ?? newEventId(),
-            actor: { userId: message.actor.userId },
-            data: {
-              itemId: updated.id,
-              changeType: 'ARCHIVED',
-              sku: updated.sku,
-              name: updated.name,
-              type: updated.type,
-              unitCode: updated.unitCode,
-            },
-          }),
-          { aggregateType: 'Item', aggregateId: updated.id },
-        );
-        return updated;
-      },
-    );
+        }),
+        { aggregateType: 'Item', aggregateId: updated.id },
+      );
+      return { item: updated, previousImageKey: item.imageKey };
+    });
 
     if (archived === null) {
       return { ok: false, reason: 'not_found' };
     }
-    return { ok: true, item: await this.snapshotOf(archived) };
+    // An already-archived row has no picture; a fresh archive deletes the
+    // object the commit just unreferenced (best-effort, like an update).
+    await this.removeImage(archived.previousImageKey);
+    return { ok: true, item: await this.snapshotOf(archived.item) };
   }
 
   /** The catalogue search: archived rows are hidden unless asked for, and
@@ -565,12 +554,8 @@ export class ItemsService {
     const where: Prisma.ItemWhereInput = {
       ...(message.includeArchived ? {} : { isActive: true }),
       ...(message.type === undefined ? {} : { type: message.type }),
-      ...(message.categoryId === undefined
-        ? {}
-        : { categoryId: message.categoryId }),
-      ...(message.groupCode === undefined
-        ? {}
-        : { groupCode: message.groupCode }),
+      ...(message.categoryId === undefined ? {} : { categoryId: message.categoryId }),
+      ...(message.groupCode === undefined ? {} : { groupCode: message.groupCode }),
       ...(message.search === undefined
         ? {}
         : {
@@ -608,9 +593,7 @@ export class ItemsService {
 
     return {
       ok: true,
-      items: await Promise.all(
-        items.map((item: ItemWithRelations) => this.snapshotOf(item)),
-      ),
+      items: await Promise.all(items.map((item: ItemWithRelations) => this.snapshotOf(item))),
       total,
       limit: message.limit,
       offset: message.offset,
@@ -639,9 +622,7 @@ export class ItemsService {
    * upload that is never attached leaves an unreferenced object, which is
    * harmless and can be reaped by a later maintenance job.
    */
-  async uploadImage(
-    message: ItemImageUploadMessage,
-  ): Promise<ItemImageUploadResponse> {
+  async uploadImage(message: ItemImageUploadMessage): Promise<ItemImageUploadResponse> {
     return storeUploadedImage(this.storage, 'items', message);
   }
 

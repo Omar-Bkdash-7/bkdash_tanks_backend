@@ -50,15 +50,18 @@ import {
   type SalesPaymentsListMessage,
   type SalesPaymentsListResponse,
 } from '@bkdash/contracts';
+import { CONFIG, type AppConfig } from '@bkdash/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
-import { DOMAIN_RPC } from '../tokens.js';
+import { DOMAIN_RPC, EXCHANGE_RATES } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
+import type { ExchangeRateCache } from '../finance/exchange-rates.js';
 import { actorOf } from '../identity/identity.request-context.js';
 import { throwRefusal } from '../http/refusals.js';
 import { requiredKey } from '../http/idempotency-key.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
 import { zodBodySchema } from '../http/api-schema.js';
+import { conversionRateOf, defaultDocumentFxRate } from './pricing-rates.js';
 
 /**
  * The receipt routes (M4.11, 08-sales.md rules 2 and 3, flow 4 of
@@ -99,6 +102,7 @@ const voidBodySchema = salesPaymentVoidMessageSchema.omit({
 const cashSaleBodySchema = cashSaleCreateMessageSchema.omit({
   actor: true,
   idempotencyKey: true,
+  conversionRate: true,
 });
 
 const PAYMENT_EXAMPLE = {
@@ -115,7 +119,11 @@ const PAYMENT_EXAMPLE = {
 @ApiBearerAuth('authAccessToken')
 @Controller('payments')
 export class SalesPaymentsController {
-  constructor(@Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort) {}
+  constructor(
+    @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
+    @Inject(EXCHANGE_RATES) private readonly exchangeRates: ExchangeRateCache,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @Get()
   @RequirePermissions('sales:read')
@@ -257,11 +265,25 @@ export class SalesPaymentsController {
     @CurrentUser() claims: AccessTokenClaims | undefined,
     @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<{ invoice: unknown; payment: SalesPaymentSnapshot }> {
+    const conversionRate = conversionRateOf(this.exchangeRates, this.config);
+    const fxRate =
+      body.fxRate ??
+      defaultDocumentFxRate(this.exchangeRates, this.config, body.currency);
+    const tenderFxRate =
+      body.tenderFxRate ??
+      defaultDocumentFxRate(
+        this.exchangeRates,
+        this.config,
+        body.tenderCurrency,
+      );
     const payload: CashSaleCreateMessage = {
       ...body,
       idempotencyKey: requiredKey(idempotencyKey),
       actor: actorOf(claims),
       permissions: claims?.permissions ?? [],
+      ...(fxRate === undefined ? {} : { fxRate }),
+      ...(tenderFxRate === undefined ? {} : { tenderFxRate }),
+      ...(conversionRate === undefined ? {} : { conversionRate }),
     };
     const response = await this.rpc.call<CashSaleCreateResponse>({
       queue: SALES_CASH_SALES_CREATE_RPC,

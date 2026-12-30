@@ -10,6 +10,7 @@ import {
   DisabledItemImageStorage,
   ItemImageStorageUnavailableError,
   MinioItemImageStorage,
+  SupabaseItemImageStorage,
   createItemImageStorage,
 } from './item-image.storage.js';
 
@@ -52,6 +53,8 @@ describe('createItemImageStorage', () => {
         MINIO_ACCESS_KEY: 'access',
         MINIO_SECRET_KEY: 'secret',
       },
+      { SUPABASE_URL: 'https://abc.supabase.co' },
+      { SUPABASE_SERVICE_ROLE_KEY: 'service-role-key' },
     ]) {
       const storage = createItemImageStorage(env);
       expect(storage).toBeInstanceOf(DisabledItemImageStorage);
@@ -65,6 +68,27 @@ describe('createItemImageStorage', () => {
 
   it('builds the S3-backed storage when fully configured', () => {
     const storage = createItemImageStorage({
+      MINIO_ENDPOINT: 'http://minio:9000',
+      MINIO_ACCESS_KEY: 'access',
+      MINIO_SECRET_KEY: 'secret',
+    });
+    expect(storage).toBeInstanceOf(MinioItemImageStorage);
+  });
+
+  it('prefers Supabase Storage when its URL and service key are configured', () => {
+    const storage = createItemImageStorage({
+      SUPABASE_URL: 'https://abc.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+      MINIO_ENDPOINT: 'http://minio:9000',
+      MINIO_ACCESS_KEY: 'access',
+      MINIO_SECRET_KEY: 'secret',
+    });
+    expect(storage).toBeInstanceOf(SupabaseItemImageStorage);
+  });
+
+  it('falls back to MinIO when the Supabase configuration is incomplete', () => {
+    const storage = createItemImageStorage({
+      SUPABASE_URL: 'https://abc.supabase.co',
       MINIO_ENDPOINT: 'http://minio:9000',
       MINIO_ACCESS_KEY: 'access',
       MINIO_SECRET_KEY: 'secret',
@@ -161,12 +185,8 @@ describe('MinioItemImageStorage', () => {
     ]);
 
     const names = send.mock.calls.map((call) => commandName(call[0]));
-    expect(names.filter((name) => name === 'HeadBucketCommand')).toHaveLength(
-      1,
-    );
-    expect(names.filter((name) => name === 'CreateBucketCommand')).toHaveLength(
-      1,
-    );
+    expect(names.filter((name) => name === 'HeadBucketCommand')).toHaveLength(1);
+    expect(names.filter((name) => name === 'CreateBucketCommand')).toHaveLength(1);
     expect(names.filter((name) => name === 'PutObjectCommand')).toHaveLength(2);
   });
 
@@ -178,17 +198,13 @@ describe('MinioItemImageStorage', () => {
       .mockResolvedValueOnce({} as never);
 
     const storage = new MinioItemImageStorage(OPTIONS);
-    await expect(
-      storage.put('items/a.png', Buffer.from('a'), 'image/png'),
-    ).rejects.toThrow('ServiceUnavailable');
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'ServiceUnavailable',
+    );
 
     await storage.put('items/a.png', Buffer.from('a'), 'image/png');
     const names = send.mock.calls.map((call) => commandName(call[0]));
-    expect(names).toEqual([
-      'HeadBucketCommand',
-      'HeadBucketCommand',
-      'PutObjectCommand',
-    ]);
+    expect(names).toEqual(['HeadBucketCommand', 'HeadBucketCommand', 'PutObjectCommand']);
   });
 
   it('does not create the bucket when the head check fails for another reason', async () => {
@@ -197,9 +213,9 @@ describe('MinioItemImageStorage', () => {
       .mockRejectedValueOnce(awsError('Forbidden', 403));
 
     const storage = new MinioItemImageStorage(OPTIONS);
-    await expect(
-      storage.put('items/a.png', Buffer.from('a'), 'image/png'),
-    ).rejects.toThrow('Forbidden');
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'Forbidden',
+    );
 
     expect(send).toHaveBeenCalledTimes(1);
     expect(commandName(send.mock.calls[0][0])).toBe('HeadBucketCommand');
@@ -212,18 +228,16 @@ describe('MinioItemImageStorage', () => {
       .mockRejectedValueOnce(awsError('AccessDenied', 403));
 
     const storage = new MinioItemImageStorage(OPTIONS);
-    await expect(
-      storage.put('items/a.png', Buffer.from('a'), 'image/png'),
-    ).rejects.toThrow('AccessDenied');
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'AccessDenied',
+    );
 
     const names = send.mock.calls.map((call) => commandName(call[0]));
     expect(names).toEqual(['HeadBucketCommand', 'CreateBucketCommand']);
   });
 
   it('removes an object without checking the bucket', async () => {
-    const send = vi
-      .spyOn(S3Client.prototype, 'send')
-      .mockResolvedValueOnce({} as never);
+    const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValueOnce({} as never);
 
     const storage = new MinioItemImageStorage(OPTIONS);
     await storage.remove('items/a.png');
@@ -235,5 +249,222 @@ describe('MinioItemImageStorage', () => {
       Bucket: 'bkdash-item-images',
       Key: 'items/a.png',
     });
+  });
+});
+
+type FetchCall = [input: string, init: RequestInit];
+
+function response(status: number, body?: unknown): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' } }),
+  });
+}
+
+const SUPABASE_OPTIONS = {
+  url: 'https://abc.supabase.co',
+  serviceRoleKey: 'service-role-key',
+};
+
+describe('SupabaseItemImageStorage', () => {
+  function fakeFetch(...responses: Response[]) {
+    const calls: FetchCall[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push([String(input), init ?? {}]);
+      const next = responses.shift();
+      if (next === undefined) throw new Error('unexpected fetch call');
+      return next;
+    });
+    return { calls, fetch: fetchImpl as unknown as typeof fetch };
+  }
+
+  it('creates the private bucket when missing and uploads with service auth', async () => {
+    const { calls, fetch } = fakeFetch(response(404), response(200), response(200));
+    const storage = new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, fetch });
+    const body = Buffer.from('png-bytes');
+
+    await storage.put('items/a.png', body, 'image/png');
+
+    expect(calls).toHaveLength(3);
+    const [check, create, upload] = calls;
+    expect(check[0]).toBe('https://abc.supabase.co/storage/v1/bucket/bkdash-item-images');
+    expect(check[1].method).toBe('GET');
+    expect(create[0]).toBe('https://abc.supabase.co/storage/v1/bucket');
+    expect(create[1].method).toBe('POST');
+    expect(JSON.parse(String(create[1].body))).toEqual({
+      id: 'bkdash-item-images',
+      name: 'bkdash-item-images',
+      public: false,
+    });
+    expect(upload[0]).toBe(
+      'https://abc.supabase.co/storage/v1/object/bkdash-item-images/items/a.png',
+    );
+    expect(upload[1].method).toBe('POST');
+    for (const [, init] of calls) {
+      expect(init.headers).toMatchObject({
+        apikey: 'service-role-key',
+        Authorization: 'Bearer service-role-key',
+      });
+    }
+    expect(upload[1].headers).toMatchObject({ 'Content-Type': 'image/png' });
+    expect(Buffer.from(upload[1].body as Uint8Array).equals(body)).toBe(true);
+  });
+
+  it('tolerates losing the bucket-creation race and reuses the ready bucket', async () => {
+    const { calls, fetch } = fakeFetch(response(404), response(409), response(200), response(200));
+    const storage = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      bucket: 'private-images',
+      fetch,
+    });
+
+    await Promise.all([
+      storage.put('items/a.png', Buffer.from('a'), 'image/png'),
+      storage.put('items/b.png', Buffer.from('b'), 'image/png'),
+    ]);
+
+    expect(calls.map(([url]) => url)).toEqual([
+      'https://abc.supabase.co/storage/v1/bucket/private-images',
+      'https://abc.supabase.co/storage/v1/bucket',
+      'https://abc.supabase.co/storage/v1/object/private-images/items/a.png',
+      'https://abc.supabase.co/storage/v1/object/private-images/items/b.png',
+    ]);
+  });
+
+  it('retries bucket setup after a transient failure', async () => {
+    const { calls, fetch } = fakeFetch(response(503), response(200), response(200));
+    const storage = new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, fetch });
+
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'item image bucket check failed: HTTP 503',
+    );
+    await storage.put('items/a.png', Buffer.from('a'), 'image/png');
+
+    expect(calls.map(([url]) => url)).toEqual([
+      'https://abc.supabase.co/storage/v1/bucket/bkdash-item-images',
+      'https://abc.supabase.co/storage/v1/bucket/bkdash-item-images',
+      'https://abc.supabase.co/storage/v1/object/bkdash-item-images/items/a.png',
+    ]);
+  });
+
+  it('does not create the bucket when the check fails for another reason', async () => {
+    const { calls, fetch } = fakeFetch(response(403));
+    const storage = new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, fetch });
+
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'item image bucket check failed: HTTP 403',
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it('surfaces a create-bucket failure other than already-exists', async () => {
+    const { calls, fetch } = fakeFetch(response(404), response(403));
+    const storage = new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, fetch });
+
+    await expect(storage.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'item image bucket create failed: HTTP 403',
+    );
+    expect(calls).toHaveLength(2);
+  });
+
+  it('signs private URLs with the configured TTL and resolves them against storage/v1', async () => {
+    const { calls, fetch } = fakeFetch(
+      response(200, {
+        signedURL: '/object/sign/private-images/items/a.png?token=abc',
+      }),
+    );
+    const storage = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      url: 'https://abc.supabase.co/storage/v1/',
+      bucket: 'private-images',
+      urlTtlSeconds: 120,
+      fetch,
+    });
+
+    const signed = await storage.signedUrl('items/a.png');
+
+    expect(signed).toBe(
+      'https://abc.supabase.co/storage/v1/object/sign/private-images/items/a.png?token=abc',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(
+      'https://abc.supabase.co/storage/v1/object/sign/private-images/items/a.png',
+    );
+    expect(calls[0][1].method).toBe('POST');
+    expect(calls[0][1].headers).toMatchObject({
+      'Content-Type': 'application/json',
+    });
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({ expiresIn: 120 });
+  });
+
+  it('keeps an absolute signed URL and rejects a malformed sign answer', async () => {
+    const absolute = fakeFetch(response(200, { signedURL: 'https://cdn.example.test/signed.png' }));
+    const absoluteStorage = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      fetch: absolute.fetch,
+    });
+    await expect(absoluteStorage.signedUrl('items/a.png')).resolves.toBe(
+      'https://cdn.example.test/signed.png',
+    );
+
+    const malformed = fakeFetch(response(200, { signedURL: 42 }));
+    const malformedStorage = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      fetch: malformed.fetch,
+    });
+    await expect(malformedStorage.signedUrl('items/a.png')).rejects.toThrow(
+      'item image sign failed: invalid response',
+    );
+  });
+
+  it('removes an object and treats a missing object as already removed', async () => {
+    const { calls, fetch } = fakeFetch(response(200), response(404));
+    const storage = new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, fetch });
+
+    await expect(storage.remove('items/a.png')).resolves.toBeUndefined();
+    await expect(storage.remove('items/a.png')).resolves.toBeUndefined();
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0]).toBe(
+      'https://abc.supabase.co/storage/v1/object/bkdash-item-images/items/a.png',
+    );
+    expect(calls[0][1].method).toBe('DELETE');
+  });
+
+  it('surfaces upload, sign and delete failures', async () => {
+    const upload = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      fetch: fakeFetch(response(200), response(500)).fetch,
+    });
+    await expect(upload.put('items/a.png', Buffer.from('a'), 'image/png')).rejects.toThrow(
+      'item image upload failed: HTTP 500',
+    );
+
+    const sign = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      fetch: fakeFetch(response(500)).fetch,
+    });
+    await expect(sign.signedUrl('items/a.png')).rejects.toThrow('item image sign failed: HTTP 500');
+
+    const remove = new SupabaseItemImageStorage({
+      ...SUPABASE_OPTIONS,
+      fetch: fakeFetch(response(500)).fetch,
+    });
+    await expect(remove.remove('items/a.png')).rejects.toThrow(
+      'item image delete failed: HTTP 500',
+    );
+  });
+
+  it('rejects an invalid project URL', () => {
+    expect(() => new SupabaseItemImageStorage({ ...SUPABASE_OPTIONS, url: 'not a url' })).toThrow(
+      'invalid Supabase project URL',
+    );
+    expect(
+      () =>
+        new SupabaseItemImageStorage({
+          ...SUPABASE_OPTIONS,
+          url: 'ftp://abc.supabase.co',
+        }),
+    ).toThrow('invalid Supabase project URL');
   });
 });

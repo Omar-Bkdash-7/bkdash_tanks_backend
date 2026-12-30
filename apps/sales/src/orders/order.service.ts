@@ -136,6 +136,9 @@ export class OrderService {
         customer,
         currency: message.currency,
         lines: message.lines,
+        ...(message.conversionRate === undefined
+          ? {}
+          : { conversionRate: message.conversionRate }),
         ...(message.discountAmount === undefined
           ? {}
           : { discountAmount: message.discountAmount }),

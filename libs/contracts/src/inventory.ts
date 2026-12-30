@@ -44,6 +44,19 @@ export const itemTypeSchema = z.enum([
 ]);
 export type ContractItemType = z.infer<typeof itemTypeSchema>;
 
+/**
+ * A unit code as clients send it, in a body or a URL path: trimmed,
+ * upper-cased and limited to URL-safe characters so `/v1/units/kg` resolves
+ * the same unit as `KG`. Snapshots carry the stored (upper-case) code.
+ */
+export const unitCodeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(10)
+  .regex(/^[A-Za-z0-9._-]+$/, 'must be letters, digits, dot, dash or underscore')
+  .transform((value) => value.toUpperCase());
+
 /** `tank_specs.shape`. */
 export const tankShapeSchema = z.enum([
   'VERTICAL_CYLINDER',
@@ -61,18 +74,12 @@ const actorField = z.object({ userId: z.uuid() }).strict();
 /** dec(18,3) on the wire: non-negative, at most three fraction digits. */
 const quantity3Schema = z
   .string()
-  .regex(
-    /^\d{1,15}(\.\d{1,3})?$/,
-    'must be a non-negative decimal with at most 3 fraction digits',
-  );
+  .regex(/^\d{1,15}(\.\d{1,3})?$/, 'must be a non-negative decimal with at most 3 fraction digits');
 
 /** dec(10,2) on the wire: non-negative, at most two fraction digits. */
 const weight2Schema = z
   .string()
-  .regex(
-    /^\d{1,8}(\.\d{1,2})?$/,
-    'must be a non-negative decimal with at most 2 fraction digits',
-  );
+  .regex(/^\d{1,8}(\.\d{1,2})?$/, 'must be a non-negative decimal with at most 2 fraction digits');
 
 /** `tank_specs` columns other than the item link (1:1 with a FINISHED_GOOD). */
 export const tankSpecFieldsSchema = z
@@ -143,9 +150,7 @@ export const itemSnapshotSchema = z
     imageUrl: z.url().nullable().optional(),
     isActive: z.boolean(),
     version: z.number().int().min(1),
-    tankSpec: tankSpecFieldsSchema
-      .extend({ itemId: z.uuid() })
-      .nullable(),
+    tankSpec: tankSpecFieldsSchema.extend({ itemId: z.uuid() }).nullable(),
   })
   .strict();
 
@@ -173,11 +178,12 @@ export const itemCreateMessageSchema = z
     nameEn: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(4_000).optional(),
     categoryId: z.uuid().optional(),
-    unitCode: z.string().trim().min(1).max(10),
+    unitCode: unitCodeSchema,
     groupCode: z.string().trim().min(1).max(40).optional(),
     minStockLevel: quantity3Schema.optional(),
     allowNegative: z.boolean().optional(),
-    imageKey: itemImageKeySchema.optional(),
+    /** Every item has an image: upload it first with `items.images.upload`. */
+    imageKey: itemImageKeySchema,
     tankSpec: tankSpecFieldsSchema.optional(),
   })
   .strict()
@@ -202,6 +208,8 @@ export const itemCreateResponseSchema = z.union([
         'duplicate_barcode',
         'unknown_unit',
         'unknown_category',
+        'unit_not_allowed',
+        'category_not_allowed',
       ]),
     })
     .strict(),
@@ -211,11 +219,14 @@ export type ItemCreateResponse = z.infer<typeof itemCreateResponseSchema>;
 
 /* ─── items.update ──────────────────────────────────────────────────────────
  *
- * Every field is optional; absent means unchanged, `null` means cleared.
- * `sku` and `unitCode` are immutable once the item has a movement
- * (docs/design/05-inventory.md) — the service answers `sku_immutable` /
- * `unit_immutable` instead of rewriting history. `type` is not editable:
- * changing an item between a tank and a material would orphan its specs.
+ * Every field is optional; absent means unchanged. Nullable fields can be
+ * cleared with `null`, except `imageKey`: every item must keep an image, so
+ * it can be replaced but never cleared. A legacy item with no image must
+ * supply `imageKey` on its next update. `sku` and `unitCode` are immutable
+ * once the item has a movement (docs/design/05-inventory.md) — the service
+ * answers `sku_immutable` / `unit_immutable` instead of rewriting history.
+ * `type` is not editable: changing an item between a tank and a material
+ * would orphan its specs.
  */
 export const itemUpdateMessageSchema = z
   .object({
@@ -235,11 +246,11 @@ export const itemUpdateMessageSchema = z
     nameEn: z.string().trim().min(1).max(160).nullable().optional(),
     description: z.string().trim().max(4_000).nullable().optional(),
     categoryId: z.uuid().nullable().optional(),
-    unitCode: z.string().trim().min(1).max(10).optional(),
+    unitCode: unitCodeSchema.optional(),
     groupCode: z.string().trim().min(1).max(40).nullable().optional(),
     minStockLevel: quantity3Schema.nullable().optional(),
     allowNegative: z.boolean().optional(),
-    imageKey: itemImageKeySchema.nullable().optional(),
+    imageKey: itemImageKeySchema.optional(),
     /** `null` removes the specs (refused for a FINISHED_GOOD). */
     tankSpec: tankSpecFieldsSchema.nullable().optional(),
   })
@@ -254,12 +265,15 @@ export const itemUpdateResponseSchema = z.union([
       ok: z.literal(false),
       reason: z.enum([
         'not_found',
+        'image_required',
         'sku_immutable',
         'unit_immutable',
         'duplicate_sku',
         'duplicate_barcode',
         'unknown_unit',
         'unknown_category',
+        'unit_not_allowed',
+        'category_not_allowed',
         'version_conflict',
         'tank_spec_required',
         'tank_spec_not_allowed',
@@ -272,9 +286,7 @@ export type ItemUpdateResponse = z.infer<typeof itemUpdateResponseSchema>;
 
 /* ─── items.archive ─────────────────────────────────────────────────────── */
 
-export const itemArchiveMessageSchema = z
-  .object({ actor: actorField, itemId: z.uuid() })
-  .strict();
+export const itemArchiveMessageSchema = z.object({ actor: actorField, itemId: z.uuid() }).strict();
 
 export type ItemArchiveMessage = z.infer<typeof itemArchiveMessageSchema>;
 
@@ -345,25 +357,21 @@ export type ItemResolveResponse = z.infer<typeof itemResolveResponseSchema>;
  *
  * `imageKey` on an item is the key in the object store (MinIO, S3 API); the
  * bytes are uploaded separately and then attached to the item through
- * `items.create` / `items.update` (or detached with `imageKey: null`).
+ * `items.create` / `items.update`. Every item must have an image, so an
+ * update can replace `imageKey` but cannot clear it.
  *
  * The upload travels as JSON base64 (the gateway's whole contract is JSON).
  * Item snapshots carry `imageUrl`: a short-lived presigned GET link, never a
  * public bucket, so the object store stays private.
  */
-export const ITEM_IMAGE_CONTENT_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-] as const;
+export const ITEM_IMAGE_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const itemImageContentTypeSchema = z.enum(ITEM_IMAGE_CONTENT_TYPES);
 export type ItemImageContentType = z.infer<typeof itemImageContentTypeSchema>;
 
 /** The largest image the service accepts (decoded bytes). */
 export const ITEM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /** The base64 length of a full-size image (the JSON transport limit). */
-export const ITEM_IMAGE_MAX_BASE64_LENGTH =
-  Math.ceil(ITEM_IMAGE_MAX_BYTES / 3) * 4;
+export const ITEM_IMAGE_MAX_BASE64_LENGTH = Math.ceil(ITEM_IMAGE_MAX_BYTES / 3) * 4;
 
 /** A stored image: its key and the signed URL that currently reads it. */
 export const itemImageSchema = z
@@ -387,9 +395,7 @@ export const itemImageUploadMessageSchema = z
   })
   .strict();
 
-export type ItemImageUploadMessage = z.infer<
-  typeof itemImageUploadMessageSchema
->;
+export type ItemImageUploadMessage = z.infer<typeof itemImageUploadMessageSchema>;
 
 export const itemImageUploadResponseSchema = z.union([
   z.object({ ok: z.literal(true), image: itemImageSchema }).strict(),
@@ -401,9 +407,7 @@ export const itemImageUploadResponseSchema = z.union([
     .strict(),
 ]);
 
-export type ItemImageUploadResponse = z.infer<
-  typeof itemImageUploadResponseSchema
->;
+export type ItemImageUploadResponse = z.infer<typeof itemImageUploadResponseSchema>;
 
 /** One item's image in the bulk answer used by the customer catalog join. */
 export const itemImageEntrySchema = z
@@ -428,9 +432,7 @@ export const itemImagesResponseSchema = z
 
 export type ItemImagesResponse = z.infer<typeof itemImagesResponseSchema>;
 
-export function parseItemImageUploadMessage(
-  value: unknown,
-): ItemImageUploadMessage {
+export function parseItemImageUploadMessage(value: unknown): ItemImageUploadMessage {
   return itemImageUploadMessageSchema.parse(value);
 }
 
@@ -441,9 +443,7 @@ export function parseItemImagesMessage(value: unknown): ItemImagesMessage {
 /* ─── categories ────────────────────────────────────────────────────────── */
 
 /** Tank capacities (liters) a category offers in the finished-product form. */
-export const categorySizesSchema = z
-  .array(z.number().int().min(1).max(1_000_000))
-  .max(100);
+export const categorySizesSchema = z.array(z.number().int().min(1).max(1_000_000)).max(100);
 
 export type CategorySizes = z.infer<typeof categorySizesSchema>;
 
@@ -452,6 +452,8 @@ export const categorySnapshotSchema = z
     categoryId: z.uuid(),
     name: z.string().min(1).max(80),
     nameEn: z.string().max(80).nullable(),
+    /** The item kind this category is offered for; null/absent = every kind. */
+    itemType: itemTypeSchema.nullable().optional(),
     sortOrder: z.number().int(),
     isActive: z.boolean(),
     sizes: categorySizesSchema.optional(),
@@ -467,6 +469,7 @@ export const categoryCreateMessageSchema = z
     actor: actorField,
     name: z.string().trim().min(1).max(80),
     nameEn: z.string().trim().min(1).max(80).optional(),
+    itemType: itemTypeSchema.nullable().optional(),
     sortOrder: z.number().int().min(-1_000).max(1_000).optional(),
     sizes: categorySizesSchema.optional(),
     imageKey: categoryImageKeySchema.optional(),
@@ -487,6 +490,7 @@ export const categoryUpdateMessageSchema = z
     categoryId: z.uuid(),
     name: z.string().trim().min(1).max(80).optional(),
     nameEn: z.string().trim().min(1).max(80).nullable().optional(),
+    itemType: itemTypeSchema.nullable().optional(),
     sortOrder: z.number().int().min(-1_000).max(1_000).optional(),
     isActive: z.boolean().optional(),
     sizes: categorySizesSchema.optional(),
@@ -551,19 +555,27 @@ export type CategoriesListResponse = z.infer<typeof categoriesListResponseSchema
  */
 
 export const INVENTORY_UNITS_LIST_RPC = 'inventory.units.list';
+export const INVENTORY_UNITS_CREATE_RPC = 'inventory.units.create';
+export const INVENTORY_UNITS_UPDATE_RPC = 'inventory.units.update';
+
+/** `units.kind` (docs/design/05-inventory.md). */
+export const unitKindSchema = z.enum(['WEIGHT', 'VOLUME', 'COUNT', 'LENGTH']);
+export type ContractUnitKind = z.infer<typeof unitKindSchema>;
 
 export const unitSnapshotSchema = z
   .object({
     code: z.string().min(1).max(10),
     name: z.string().min(1).max(40),
     nameEn: z.string().max(40).nullable(),
+    kind: unitKindSchema,
+    /** Item kinds the unit is offered for; empty = every kind. */
+    itemTypes: z.array(itemTypeSchema),
   })
   .strict();
 
 export type UnitSnapshot = z.infer<typeof unitSnapshotSchema>;
 
 export const unitsListMessageSchema = z.object({}).strict();
-
 export type UnitsListMessage = z.infer<typeof unitsListMessageSchema>;
 
 export const unitsListResponseSchema = z
@@ -575,8 +587,54 @@ export const unitsListResponseSchema = z
 
 export type UnitsListResponse = z.infer<typeof unitsListResponseSchema>;
 
+export const unitCreateMessageSchema = z
+  .object({
+    actor: actorField,
+    code: unitCodeSchema,
+    name: z.string().trim().min(1).max(40),
+    nameEn: z.string().trim().min(1).max(40).optional(),
+    kind: unitKindSchema,
+    itemTypes: z.array(itemTypeSchema).max(4).optional(),
+  })
+  .strict();
+
+export type UnitCreateMessage = z.infer<typeof unitCreateMessageSchema>;
+
+export const unitCreateResponseSchema = z.union([
+  z.object({ ok: z.literal(true), unit: unitSnapshotSchema }).strict(),
+  z.object({ ok: z.literal(false), reason: z.literal('duplicate_code') }).strict(),
+]);
+export type UnitCreateResponse = z.infer<typeof unitCreateResponseSchema>;
+
+export const unitUpdateMessageSchema = z
+  .object({
+    actor: actorField,
+    code: unitCodeSchema,
+    name: z.string().trim().min(1).max(40).optional(),
+    nameEn: z.string().trim().min(1).max(40).nullable().optional(),
+    kind: unitKindSchema.optional(),
+    itemTypes: z.array(itemTypeSchema).max(4).optional(),
+  })
+  .strict();
+
+export type UnitUpdateMessage = z.infer<typeof unitUpdateMessageSchema>;
+
+export const unitUpdateResponseSchema = z.union([
+  z.object({ ok: z.literal(true), unit: unitSnapshotSchema }).strict(),
+  z.object({ ok: z.literal(false), reason: z.literal('not_found') }).strict(),
+]);
+export type UnitUpdateResponse = z.infer<typeof unitUpdateResponseSchema>;
+
 export function parseUnitsListMessage(value: unknown): UnitsListMessage {
   return unitsListMessageSchema.parse(value);
+}
+
+export function parseUnitCreateMessage(value: unknown): UnitCreateMessage {
+  return unitCreateMessageSchema.parse(value);
+}
+
+export function parseUnitUpdateMessage(value: unknown): UnitUpdateMessage {
+  return unitUpdateMessageSchema.parse(value);
 }
 
 /* ─── stock adjustments (M2.4) ──────────────────────────────────────────────
@@ -597,8 +655,7 @@ export function parseUnitsListMessage(value: unknown): UnitsListMessage {
 
 export const INVENTORY_ADJUSTMENTS_CREATE_RPC = 'inventory.adjustments.create';
 export const INVENTORY_ADJUSTMENTS_UPDATE_RPC = 'inventory.adjustments.update';
-export const INVENTORY_ADJUSTMENTS_CONFIRM_RPC =
-  'inventory.adjustments.confirm';
+export const INVENTORY_ADJUSTMENTS_CONFIRM_RPC = 'inventory.adjustments.confirm';
 export const INVENTORY_ADJUSTMENTS_CANCEL_RPC = 'inventory.adjustments.cancel';
 export const INVENTORY_ADJUSTMENTS_GET_RPC = 'inventory.adjustments.get';
 export const INVENTORY_ADJUSTMENTS_LIST_RPC = 'inventory.adjustments.list';
@@ -608,11 +665,7 @@ export const adjustmentTypeSchema = z.enum(['OPENING', 'STOCKTAKE', 'MANUAL']);
 export type ContractAdjustmentType = z.infer<typeof adjustmentTypeSchema>;
 
 /** `stock_adjustments.status` (the shared DocStatus of 02-conventions.md). */
-export const adjustmentStatusSchema = z.enum([
-  'DRAFT',
-  'CONFIRMED',
-  'CANCELLED',
-]);
+export const adjustmentStatusSchema = z.enum(['DRAFT', 'CONFIRMED', 'CANCELLED']);
 export type ContractAdjustmentStatus = z.infer<typeof adjustmentStatusSchema>;
 
 /**
@@ -626,18 +679,12 @@ export const businessDateSchema = z.iso.date();
  * (the count matched the system) and simply generates no movement. */
 const signedQuantity3Schema = z
   .string()
-  .regex(
-    /^[+-]?\d{1,15}(\.\d{1,3})?$/,
-    'must be a signed decimal with at most 3 fraction digits',
-  );
+  .regex(/^[+-]?\d{1,15}(\.\d{1,3})?$/, 'must be a signed decimal with at most 3 fraction digits');
 
 /** Non-negative dec(18,6) on the wire: a unit cost. */
 const cost6Schema = z
   .string()
-  .regex(
-    /^\d{1,10}(\.\d{1,6})?$/,
-    'must be a non-negative decimal with at most 6 fraction digits',
-  );
+  .regex(/^\d{1,10}(\.\d{1,6})?$/, 'must be a non-negative decimal with at most 6 fraction digits');
 
 export const adjustmentLineInputSchema = z
   .object({
@@ -689,9 +736,7 @@ export function adjustmentLineIssues(
       }
     } else {
       if (line.deltaQty !== undefined) {
-        issues.push(
-          `${at}: the delta is computed at confirm; pass countedQty instead`,
-        );
+        issues.push(`${at}: the delta is computed at confirm; pass countedQty instead`);
       }
       if (line.countedQty === undefined) {
         issues.push(`${at}: a ${type} line needs countedQty`);
@@ -720,9 +765,7 @@ export const adjustmentCreateMessageSchema = z
     }
   });
 
-export type AdjustmentCreateMessage = z.infer<
-  typeof adjustmentCreateMessageSchema
->;
+export type AdjustmentCreateMessage = z.infer<typeof adjustmentCreateMessageSchema>;
 
 export const adjustmentLineSnapshotSchema = z
   .object({
@@ -739,9 +782,7 @@ export const adjustmentLineSnapshotSchema = z
   })
   .strict();
 
-export type AdjustmentLineSnapshot = z.infer<
-  typeof adjustmentLineSnapshotSchema
->;
+export type AdjustmentLineSnapshot = z.infer<typeof adjustmentLineSnapshotSchema>;
 
 export const adjustmentSnapshotSchema = z
   .object({
@@ -776,9 +817,7 @@ export const stockShortageSchema = z
 export type StockShortage = z.infer<typeof stockShortageSchema>;
 
 export const adjustmentCreateResponseSchema = z.union([
-  z
-    .object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema })
-    .strict(),
+  z.object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema }).strict(),
   z
     .object({
       ok: z.literal(false),
@@ -787,9 +826,7 @@ export const adjustmentCreateResponseSchema = z.union([
     .strict(),
 ]);
 
-export type AdjustmentCreateResponse = z.infer<
-  typeof adjustmentCreateResponseSchema
->;
+export type AdjustmentCreateResponse = z.infer<typeof adjustmentCreateResponseSchema>;
 
 export const adjustmentUpdateMessageSchema = z
   .object({
@@ -805,14 +842,10 @@ export const adjustmentUpdateMessageSchema = z
   })
   .strict();
 
-export type AdjustmentUpdateMessage = z.infer<
-  typeof adjustmentUpdateMessageSchema
->;
+export type AdjustmentUpdateMessage = z.infer<typeof adjustmentUpdateMessageSchema>;
 
 export const adjustmentUpdateResponseSchema = z.union([
-  z
-    .object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema })
-    .strict(),
+  z.object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema }).strict(),
   z
     .object({
       ok: z.literal(false),
@@ -828,9 +861,7 @@ export const adjustmentUpdateResponseSchema = z.union([
     .strict(),
 ]);
 
-export type AdjustmentUpdateResponse = z.infer<
-  typeof adjustmentUpdateResponseSchema
->;
+export type AdjustmentUpdateResponse = z.infer<typeof adjustmentUpdateResponseSchema>;
 
 export const adjustmentConfirmMessageSchema = z
   .object({
@@ -840,14 +871,10 @@ export const adjustmentConfirmMessageSchema = z
   })
   .strict();
 
-export type AdjustmentConfirmMessage = z.infer<
-  typeof adjustmentConfirmMessageSchema
->;
+export type AdjustmentConfirmMessage = z.infer<typeof adjustmentConfirmMessageSchema>;
 
 export const adjustmentConfirmResponseSchema = z.union([
-  z
-    .object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema })
-    .strict(),
+  z.object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema }).strict(),
   z
     .object({
       ok: z.literal(false),
@@ -863,9 +890,7 @@ export const adjustmentConfirmResponseSchema = z.union([
     .strict(),
 ]);
 
-export type AdjustmentConfirmResponse = z.infer<
-  typeof adjustmentConfirmResponseSchema
->;
+export type AdjustmentConfirmResponse = z.infer<typeof adjustmentConfirmResponseSchema>;
 
 export const adjustmentCancelMessageSchema = z
   .object({
@@ -875,14 +900,10 @@ export const adjustmentCancelMessageSchema = z
   })
   .strict();
 
-export type AdjustmentCancelMessage = z.infer<
-  typeof adjustmentCancelMessageSchema
->;
+export type AdjustmentCancelMessage = z.infer<typeof adjustmentCancelMessageSchema>;
 
 export const adjustmentCancelResponseSchema = z.union([
-  z
-    .object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema })
-    .strict(),
+  z.object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema }).strict(),
   z
     .object({
       ok: z.literal(false),
@@ -898,20 +919,14 @@ export const adjustmentCancelResponseSchema = z.union([
     .strict(),
 ]);
 
-export type AdjustmentCancelResponse = z.infer<
-  typeof adjustmentCancelResponseSchema
->;
+export type AdjustmentCancelResponse = z.infer<typeof adjustmentCancelResponseSchema>;
 
-export const adjustmentGetMessageSchema = z
-  .object({ adjustmentId: z.uuid() })
-  .strict();
+export const adjustmentGetMessageSchema = z.object({ adjustmentId: z.uuid() }).strict();
 
 export type AdjustmentGetMessage = z.infer<typeof adjustmentGetMessageSchema>;
 
 export const adjustmentGetResponseSchema = z.union([
-  z
-    .object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema })
-    .strict(),
+  z.object({ ok: z.literal(true), adjustment: adjustmentSnapshotSchema }).strict(),
   z.object({ ok: z.literal(false), reason: z.literal('not_found') }).strict(),
 ]);
 
@@ -938,9 +953,7 @@ export const adjustmentListResponseSchema = z
   })
   .strict();
 
-export type AdjustmentListResponse = z.infer<
-  typeof adjustmentListResponseSchema
->;
+export type AdjustmentListResponse = z.infer<typeof adjustmentListResponseSchema>;
 
 /* ─── parsers ───────────────────────────────────────────────────────────── */
 
@@ -976,45 +989,31 @@ export function parseCategoryDeleteMessage(value: unknown): CategoryDeleteMessag
   return categoryDeleteMessageSchema.parse(value);
 }
 
-export function parseCategoriesListMessage(
-  value: unknown,
-): CategoriesListMessage {
+export function parseCategoriesListMessage(value: unknown): CategoriesListMessage {
   return categoriesListMessageSchema.parse(value);
 }
 
-export function parseAdjustmentCreateMessage(
-  value: unknown,
-): AdjustmentCreateMessage {
+export function parseAdjustmentCreateMessage(value: unknown): AdjustmentCreateMessage {
   return adjustmentCreateMessageSchema.parse(value);
 }
 
-export function parseAdjustmentUpdateMessage(
-  value: unknown,
-): AdjustmentUpdateMessage {
+export function parseAdjustmentUpdateMessage(value: unknown): AdjustmentUpdateMessage {
   return adjustmentUpdateMessageSchema.parse(value);
 }
 
-export function parseAdjustmentConfirmMessage(
-  value: unknown,
-): AdjustmentConfirmMessage {
+export function parseAdjustmentConfirmMessage(value: unknown): AdjustmentConfirmMessage {
   return adjustmentConfirmMessageSchema.parse(value);
 }
 
-export function parseAdjustmentCancelMessage(
-  value: unknown,
-): AdjustmentCancelMessage {
+export function parseAdjustmentCancelMessage(value: unknown): AdjustmentCancelMessage {
   return adjustmentCancelMessageSchema.parse(value);
 }
 
-export function parseAdjustmentGetMessage(
-  value: unknown,
-): AdjustmentGetMessage {
+export function parseAdjustmentGetMessage(value: unknown): AdjustmentGetMessage {
   return adjustmentGetMessageSchema.parse(value);
 }
 
-export function parseAdjustmentListMessage(
-  value: unknown,
-): AdjustmentListMessage {
+export function parseAdjustmentListMessage(value: unknown): AdjustmentListMessage {
   return adjustmentListMessageSchema.parse(value);
 }
 
@@ -1062,18 +1061,13 @@ export const stockSourceTypeSchema = z.enum([
   'SALES_RETURN',
   'STOCK_ADJUSTMENT',
 ]);
-export type ContractStockSourceType = z.infer<
-  typeof stockSourceTypeSchema
->;
+export type ContractStockSourceType = z.infer<typeof stockSourceTypeSchema>;
 
 /** The permission that unlocks cost fields (docs/design/04-auth.md). */
 export const COSTS_READ_PERMISSION = 'costs:read';
 
 /** JWT permission claims the gateway forwards with a read request. */
-const permissionsField = z
-  .array(z.string().min(1).max(120))
-  .max(64)
-  .default([]);
+const permissionsField = z.array(z.string().min(1).max(120)).max(64).default([]);
 
 /** One balance row: on hand, reserved, and the derived `available`. */
 export const stockBalanceRowSchema = z
@@ -1132,9 +1126,7 @@ export const balancesListResponseSchema = z
   })
   .strict();
 
-export type BalancesListResponse = z.infer<
-  typeof balancesListResponseSchema
->;
+export type BalancesListResponse = z.infer<typeof balancesListResponseSchema>;
 
 /** One ledger row — the append-only history of a balance. */
 export const stockLedgerRowSchema = z
@@ -1220,8 +1212,7 @@ export const ledgerListMessageSchema = z
   .refine(
     (message) =>
       message.cursor === undefined ||
-      decodeLedgerCursor(message.cursor)?.sort ===
-        (message.sort ?? 'occurredAt_desc'),
+      decodeLedgerCursor(message.cursor)?.sort === (message.sort ?? 'occurredAt_desc'),
     { message: '`cursor` is not a value this route issued for this sort', path: ['cursor'] },
   )
   .refine((message) => message.cursor === undefined || message.offset === 0, {
@@ -1265,9 +1256,7 @@ export const availabilityCheckMessageSchema = z
   })
   .strict();
 
-export type AvailabilityCheckMessage = z.infer<
-  typeof availabilityCheckMessageSchema
->;
+export type AvailabilityCheckMessage = z.infer<typeof availabilityCheckMessageSchema>;
 
 export const availabilityLineSchema = z
   .object({
@@ -1301,13 +1290,9 @@ export const availabilityCheckResponseSchema = z.union([
     .strict(),
 ]);
 
-export type AvailabilityCheckResponse = z.infer<
-  typeof availabilityCheckResponseSchema
->;
+export type AvailabilityCheckResponse = z.infer<typeof availabilityCheckResponseSchema>;
 
-export function parseBalancesListMessage(
-  value: unknown,
-): BalancesListMessage {
+export function parseBalancesListMessage(value: unknown): BalancesListMessage {
   return balancesListMessageSchema.parse(value);
 }
 
@@ -1315,8 +1300,6 @@ export function parseLedgerListMessage(value: unknown): LedgerListMessage {
   return ledgerListMessageSchema.parse(value);
 }
 
-export function parseAvailabilityCheckMessage(
-  value: unknown,
-): AvailabilityCheckMessage {
+export function parseAvailabilityCheckMessage(value: unknown): AvailabilityCheckMessage {
   return availabilityCheckMessageSchema.parse(value);
 }
