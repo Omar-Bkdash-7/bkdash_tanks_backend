@@ -139,14 +139,18 @@ caches. A restore never includes Redis, and losing it costs at most one new OTP
 per user in flight. `appendonly` is on for the dev stack only so a restart does
 not clear the counters mid-walk.
 
-## MinIO item images
+## Object-store item images
 
-Item images live in the private MinIO bucket `bkdash-item-images` on MinIO's
-own data claim. That claim survives pod restarts, but neither the nightly
-backup nor any other procedure copies it elsewhere. There is no snapshot,
-restore script or CronJob for item images: a lost MinIO claim loses the image
-objects while the item rows keep their `image_key`. The PostgreSQL dumps and
-the RabbitMQ definitions are the complete backup scope.
+With the default configuration item images live in the private MinIO bucket
+`bkdash-item-images` on MinIO's own data claim. That claim survives pod
+restarts, but neither the nightly backup nor any other procedure copies it
+elsewhere. There is no snapshot, restore script or CronJob for item images: a
+lost MinIO claim loses the image objects while the item rows keep their
+`image_key`. If `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set,
+inventory uses the private Supabase Storage bucket instead; those objects are
+covered only by Supabase's own retention/backup features, not by this
+repository's backup jobs. In either case the PostgreSQL dumps and the
+RabbitMQ definitions are the complete backup scope.
 
 ## Troubleshooting
 

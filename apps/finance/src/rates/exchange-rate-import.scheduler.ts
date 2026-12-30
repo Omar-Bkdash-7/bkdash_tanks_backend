@@ -8,7 +8,7 @@ import {
 import { CONFIG, LOGGER, type AppConfig } from '@bkdash/common';
 import { OutboxService } from '@bkdash/outbox';
 import type { Logger as PinoLogger } from 'pino';
-import type { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { ExchangeRateImporter } from './exchange-rate-importer.js';
 import { RatesService } from './rates.service.js';
 
@@ -22,9 +22,7 @@ import { RatesService } from './rates.service.js';
  * `enabled` is false (`EXCHANGE_RATE_IMPORT_ENABLED=false`).
  */
 @Injectable()
-export class ExchangeRateImportScheduler
-  implements OnApplicationBootstrap, OnApplicationShutdown
-{
+export class ExchangeRateImportScheduler implements OnApplicationBootstrap, OnApplicationShutdown {
   private interval?: ReturnType<typeof setInterval>;
   private initial?: ReturnType<typeof setTimeout>;
   private importer?: ExchangeRateImporter;
@@ -41,10 +39,7 @@ export class ExchangeRateImportScheduler
     if (settings === undefined || !settings.enabled) {
       return;
     }
-    if (
-      this.config?.baseCurrency !== 'SYP' ||
-      this.config?.secondaryCurrency !== 'USD'
-    ) {
+    if (this.config?.baseCurrency !== 'SYP' || this.config?.secondaryCurrency !== 'USD') {
       this.logger?.warn(
         {
           baseCurrency: this.config?.baseCurrency,

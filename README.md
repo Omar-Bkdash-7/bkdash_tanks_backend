@@ -116,7 +116,7 @@ See [`docs/architecture.md`](docs/architecture.md) for the full model.
 | Databases | PostgreSQL 18, Prisma 7, one schema per service |
 | Messaging | RabbitMQ 4.3 (topic exchange, RPC, retry, DLQ), `amqplib` |
 | Cache and state | Redis 8 (`ioredis`) |
-| Object storage | MinIO (S3 API), private `bkdash-item-images` bucket, presigned GET URLs |
+| Object storage | Supabase Storage (preferred) or MinIO (S3 API), private `bkdash-item-images` bucket, short-lived signed GET URLs |
 | Validation | Zod 4 |
 | Auth | `jose` RS256 JWTs, email OTP |
 | Email | Nodemailer with Handlebars templates; Mailpit for local testing |
@@ -280,11 +280,16 @@ Main groups:
 | Email | `NOTIFICATION_SMTP_USER`, `NOTIFICATION_SMTP_PASSWORD`, optional host/port/from; empty credentials use Mailpit |
 | Business | `BASE_CURRENCY` (SYP), `SECONDARY_CURRENCY` (USD), `FACTORY_TIMEZONE` (Asia/Damascus) |
 | Push (optional) | `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_SERVICE_ACCOUNT_PATH`, `FIREBASE_PROJECT_ID` |
-| Item image storage | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, optional `MINIO_BUCKET` and `MINIO_PUBLIC_ENDPOINT` |
+| Item image storage | Supabase: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, optional `SUPABASE_STORAGE_BUCKET`; MinIO fallback: `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, optional `MINIO_BUCKET` and `MINIO_PUBLIC_ENDPOINT` |
 
-When the three MinIO credentials are absent, item image storage is disabled:
-the service still boots, uploads fail with `service_unavailable`, and
-`imageUrl` is null.
+When `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are both set, item images
+use a private Supabase Storage bucket (see
+[`docs/runbooks/item-images-supabase.md`](docs/runbooks/item-images-supabase.md)).
+Otherwise MinIO is used when its three credentials are set. With neither
+backend configured, item image storage is disabled: the service still boots,
+uploads fail with `service_unavailable`, and `imageUrl` is null. Every item
+requires an image; orphaned MinIO uploads are pruned by the inventory
+maintenance job.
 
 ## Development commands
 
@@ -372,10 +377,14 @@ Local cluster facts:
   local TLS certificate; metrics-server supports the HPAs.
 - Host 8080 maps to HTTP on node port 80; host 8443 maps to HTTPS.
 - Gateway runs 2–4 replicas with an HPA and PodDisruptionBudget.
-- Only PostgreSQL, RabbitMQ, Redis and MinIO keep persisted data.
+- Only PostgreSQL, RabbitMQ, Redis and MinIO keep persisted data. Inventory
+  still uses the local MinIO by default; set the optional `SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY` keys in the `bkdash-infra` Secret to prefer
+  Supabase Storage instead.
 - Daily backups dump all eight databases and the RabbitMQ definitions to a
-  `postgres-backup` claim, keeping seven copies. MinIO item images are not in
-the backup scope; the MinIO data claim has no snapshot or copy.
+  `postgres-backup` claim, keeping seven copies. Item images are not in the
+  backup scope: the MinIO data claim has no snapshot or copy, and a Supabase
+  bucket is managed separately.
 
 Full details: [`deploy/k8s/README.md`](deploy/k8s/README.md).
 
@@ -439,10 +448,11 @@ changes, then sync the frontend contract bundle.
   lag, DLQ and push failures.
 - **Maintenance:** nightly retention CronJobs per service database, daily owner
   summary email, hourly supplier reconciliation.
-- **Item images:** private MinIO bucket with short-lived presigned GET URLs;
-  failed uploads and deletes are counted and alert through
-  `BkdashItemImageStorageFailures`. Orphaned objects are pruned nightly by the
-  inventory maintenance job. Item images are not backed up; see
+- **Item images:** private Supabase Storage bucket (preferred) or MinIO bucket
+  with short-lived signed GET URLs; failed uploads and deletes are counted and
+  alert through `BkdashItemImageStorageFailures`. Unreferenced MinIO objects
+  are pruned nightly by the inventory maintenance job; Supabase objects are
+  removed in the dashboard. Item images are not backed up; see
   `docs/runbooks/backup-restore.md`.
 
 ## Testing

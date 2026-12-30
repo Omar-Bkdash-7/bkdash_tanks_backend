@@ -450,6 +450,16 @@ export const ERROR_CATALOG = {
     en: 'Unknown category',
     ar: 'فئة غير معروفة',
   },
+  unit_not_allowed: {
+    status: 422,
+    en: 'The unit is not set for this item type',
+    ar: 'الوحدة غير محددة لنوع الصنف',
+  },
+  category_not_allowed: {
+    status: 422,
+    en: 'The category is not set for this item type',
+    ar: 'الفئة غير محددة لنوع الصنف',
+  },
   unknown_item: {
     status: 422,
     en: 'Unknown item',
@@ -688,6 +698,11 @@ export const ERROR_CATALOG = {
     status: 422,
     en: 'Only a tank takes a specification',
     ar: 'المواصفات للخزانات فقط',
+  },
+  image_required: {
+    status: 422,
+    en: 'An item needs an image before it can be saved',
+    ar: 'يحتاج الصنف إلى صورة قبل حفظه',
   },
 
   // --- Production: runs, recipes, fuel ------------------------------------

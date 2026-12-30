@@ -10,13 +10,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiBody,
-  ApiOperation,
-  ApiResponse,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   INVENTORY_ITEMS_ARCHIVE_RPC,
@@ -121,15 +115,17 @@ const createItemBodySchema = z
     categoryId: z.uuid().optional(),
     unitCode: z.string().trim().min(1).max(10),
     groupCode: z.string().trim().min(1).max(40).optional(),
-    minStockLevel: z.string().regex(/^\d{1,15}(\.\d{1,3})?$/).optional(),
+    minStockLevel: z
+      .string()
+      .regex(/^\d{1,15}(\.\d{1,3})?$/)
+      .optional(),
     allowNegative: z.boolean().optional(),
     imageKey: z
       .string()
       .trim()
       .min(1)
       .max(200)
-      .regex(/^items\//, 'must be an item image key')
-      .optional(),
+      .regex(/^items\//, 'must be an item image key'),
     tankSpec: tankSpecFieldsSchema.optional(),
   })
   .strict()
@@ -152,6 +148,7 @@ const CREATE_ITEM_EXAMPLE = {
   unitCode: 'PCS',
   groupCode: 'TANKS',
   minStockLevel: '0',
+  imageKey: 'items/018f0000-0000-7cc2-9d3e-0000000000b1.png',
   tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
 };
 
@@ -212,9 +209,7 @@ export class ItemsController {
       },
     },
   })
-  async list(
-    @Query(new ZodValidationPipe(itemListQuerySchema)) query: ItemListQuery,
-  ) {
+  async list(@Query(new ZodValidationPipe(itemListQuerySchema)) query: ItemListQuery) {
     const key = JSON.stringify(query);
     const cached = await this.cache.get(key);
     if (cached !== null) {
@@ -325,9 +320,11 @@ export class ItemsController {
   @ApiOperation({
     summary: 'Update an item',
     description:
-      'Absent = unchanged, null = cleared. sku and unitCode are immutable ' +
-      'once the item has a movement (409). Replacing or clearing imageKey ' +
-      'deletes the previous stored image on a best-effort basis.',
+      'Absent = unchanged, null = cleared (except imageKey, which cannot be ' +
+      'cleared). An item without an image must supply imageKey when it is ' +
+      'updated. sku and unitCode are immutable once the item has a movement ' +
+      '(409). Replacing imageKey deletes the previous stored image on a ' +
+      'best-effort basis.',
   })
   @ApiResponse({
     status: 200,
@@ -336,11 +333,7 @@ export class ItemsController {
   })
   async update(
     @Param('itemId', new ZodValidationPipe(itemIdParamSchema)) itemId: string,
-    @Body(
-      new ZodValidationPipe(
-        itemUpdateMessageSchema.omit({ actor: true, itemId: true }),
-      ),
-    )
+    @Body(new ZodValidationPipe(itemUpdateMessageSchema.omit({ actor: true, itemId: true })))
     body: Omit<ItemUpdateMessage, 'actor' | 'itemId'>,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ item: ItemSnapshot }> {
@@ -373,10 +366,13 @@ export class ItemsController {
     @Param('itemId', new ZodValidationPipe(itemIdParamSchema)) itemId: string,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ item: ItemSnapshot }> {
-    const response = await this.rpc.call<{
-      ok: true;
-      item: ItemSnapshot;
-    } | { ok: false; reason: 'not_found' }>({
+    const response = await this.rpc.call<
+      | {
+          ok: true;
+          item: ItemSnapshot;
+        }
+      | { ok: false; reason: 'not_found' }
+    >({
       queue: INVENTORY_ITEMS_ARCHIVE_RPC,
       request: itemArchiveMessageSchema,
       payload: { itemId, actor: actorOf(claims) },

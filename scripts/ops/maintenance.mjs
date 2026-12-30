@@ -18,7 +18,9 @@
  * key is not referenced by any `items.image_key` or `item_categories.image_key`
  * row (cancelled uploads, failed attaches, or a best-effort delete that did
  * not reach MinIO). Only the inventory image gets the MinIO environment and
- * network path for this flag; other databases skip it.
+ * network path for this flag; other databases skip it. The sweep is MinIO
+ * only: when inventory uses Supabase Storage, unreferenced objects are
+ * removed from the Supabase dashboard instead.
  *
  *   node scripts/ops/maintenance.mjs --outbox-days=30 --processed-days=14 --idempotency
  *   node scripts/ops/maintenance.mjs --refresh-tokens --auth-events-days=90
@@ -120,7 +122,13 @@ if (!url) fail(2, 'DATABASE_URL is not set');
 
 if (options.pruneItemImagesHours !== undefined) {
   for (const name of ['MINIO_ENDPOINT', 'MINIO_ACCESS_KEY', 'MINIO_SECRET_KEY']) {
-    if (!process.env[name]?.trim()) fail(2, `${name} is not set`);
+    if (!process.env[name]?.trim()) {
+      fail(
+        2,
+        `${name} is not set (the orphan image sweep is MinIO-only; ` +
+          'Supabase Storage objects are removed from the dashboard)',
+      );
+    }
   }
 }
 
@@ -135,10 +143,9 @@ const client = new pg.Client({
 
 /** True when this database has the table (services differ). */
 async function tableExists(table) {
-  const { rows } = await client.query(
-    'SELECT to_regclass($1) IS NOT NULL AS present',
-    [`public.${table}`],
-  );
+  const { rows } = await client.query('SELECT to_regclass($1) IS NOT NULL AS present', [
+    `public.${table}`,
+  ]);
   return rows[0].present;
 }
 
@@ -292,30 +299,22 @@ async function main() {
     }
     if (options.processedDays !== undefined) {
       results.push(
-        await purge(
-          'processed_messages',
-          "processed_at < now() - ($1::int * interval '1 day')",
-          [options.processedDays],
-        ),
+        await purge('processed_messages', "processed_at < now() - ($1::int * interval '1 day')", [
+          options.processedDays,
+        ]),
       );
     }
     if (options.idempotency) {
-      results.push(
-        await purge('idempotency_keys', 'expires_at < now()', []),
-      );
+      results.push(await purge('idempotency_keys', 'expires_at < now()', []));
     }
     if (options.refreshTokens) {
-      results.push(
-        await purge('refresh_tokens', 'expires_at < now()', []),
-      );
+      results.push(await purge('refresh_tokens', 'expires_at < now()', []));
     }
     if (options.authEventsDays !== undefined) {
       results.push(
-        await purge(
-          'auth_events',
-          "created_at < now() - ($1::int * interval '1 day')",
-          [options.authEventsDays],
-        ),
+        await purge('auth_events', "created_at < now() - ($1::int * interval '1 day')", [
+          options.authEventsDays,
+        ]),
       );
     }
     if (options.notificationsDays !== undefined) {

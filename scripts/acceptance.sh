@@ -265,13 +265,13 @@ category_id="$(jfield "$category" '.category.categoryId')"
 
 category_field="\"categoryId\":\"$category_id\","
 
-raw="$(request POST /items "{\"sku\":\"RAW-$RUN_ID\",\"type\":\"RAW_MATERIAL\",\"name\":\"Raw material $RUN_ID\",\"unitCode\":\"KG\",${category_field}\"allowNegative\":false}")" || true
+raw="$(request POST /items "{\"sku\":\"RAW-$RUN_ID\",\"type\":\"RAW_MATERIAL\",\"name\":\"Raw material $RUN_ID\",\"unitCode\":\"KG\",\"imageKey\":\"items/raw-$RUN_ID.png\",${category_field}\"allowNegative\":false}")" || true
 expect_status 201 'raw item created' || true
 raw_id="$(jfield "$raw" '.item.itemId')"
 
 # A FINISHED_GOOD must carry its tank specification (contract refine), which is
 # what production and the tank-cost report read.
-fg="$(request POST /items "{\"sku\":\"FG-$RUN_ID\",\"type\":\"FINISHED_GOOD\",\"name\":\"Finished good $RUN_ID\",\"unitCode\":\"PCS\",${category_field}\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"grey\"}}")" || true
+fg="$(request POST /items "{\"sku\":\"FG-$RUN_ID\",\"type\":\"FINISHED_GOOD\",\"name\":\"Finished good $RUN_ID\",\"unitCode\":\"PCS\",\"imageKey\":\"items/fg-$RUN_ID.png\",${category_field}\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"grey\"}}")" || true
 expect_status 201 'finished good created' || true
 fg_id="$(jfield "$fg" '.item.itemId')"
 

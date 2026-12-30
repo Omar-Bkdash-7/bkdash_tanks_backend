@@ -27,15 +27,11 @@ describe('inventory schema + units seed (integration)', () => {
 
   /** The seed runs through the repository's own path. */
   function runSeed(): ReturnType<typeof spawnSync> {
-    return spawnSync(
-      process.execPath,
-      ['scripts/prisma-loop.mjs', 'db-seed', 'inventory'],
-      {
-        cwd: repoRoot,
-        env: { ...process.env, INVENTORY_DATABASE_URL: postgres.url },
-        encoding: 'utf8',
-      },
-    );
+    return spawnSync(process.execPath, ['scripts/prisma-loop.mjs', 'db-seed', 'inventory'], {
+      cwd: repoRoot,
+      env: { ...process.env, INVENTORY_DATABASE_URL: postgres.url },
+      encoding: 'utf8',
+    });
   }
 
   /** Runs a write that must fail and returns the database's own message. */
@@ -62,9 +58,7 @@ describe('inventory schema + units seed (integration)', () => {
       },
     );
     if (deployed.status !== 0) {
-      throw new Error(
-        `prisma migrate deploy failed:\n${deployed.stdout}\n${deployed.stderr}`,
-      );
+      throw new Error(`prisma migrate deploy failed:\n${deployed.stdout}\n${deployed.stderr}`);
     }
 
     const moduleRef = await Test.createTestingModule({
@@ -121,12 +115,11 @@ describe('inventory schema + units seed (integration)', () => {
 
     const units = await prisma.unit.findMany({ orderBy: { code: 'asc' } });
     expect(units.map((unit) => unit.code)).toEqual(['KG', 'L', 'PCS', 'TON']);
-    expect(units.map((unit) => unit.kind).sort()).toEqual([
-      'COUNT',
-      'VOLUME',
-      'WEIGHT',
-      'WEIGHT',
-    ]);
+    expect(units.map((unit) => unit.kind).sort()).toEqual(['COUNT', 'VOLUME', 'WEIGHT', 'WEIGHT']);
+    const kg = units.find((unit) => unit.code === 'KG');
+    expect(kg?.itemTypes).toEqual(['RAW_MATERIAL', 'CONSUMABLE', 'TRADED_GOOD']);
+    const litre = units.find((unit) => unit.code === 'L');
+    expect(litre?.itemTypes).toContain('FINISHED_GOOD');
   });
 
   it('rejects a zero-quantity movement with the CHECK constraint', async () => {
@@ -169,9 +162,7 @@ describe('inventory schema + units seed (integration)', () => {
     };
     await prisma.stockMovement.create({ data: movement });
 
-    const message = await rejection(
-      prisma.stockMovement.create({ data: movement }),
-    );
+    const message = await rejection(prisma.stockMovement.create({ data: movement }));
     expect(message).toContain('stock_movements_idempotency_key_key');
   });
 
@@ -187,9 +178,7 @@ describe('inventory schema + units seed (integration)', () => {
   });
 
   it('indexes the item name with pg_trgm for the Arabic search', async () => {
-    const rows = await prisma.$queryRawUnsafe<
-      Array<{ indexname: string; indexdef: string }>
-    >(
+    const rows = await prisma.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
       `SELECT indexname, indexdef FROM pg_indexes
        WHERE schemaname = 'public' AND tablename = 'items'`,
     );
@@ -206,9 +195,7 @@ describe('inventory schema + units seed (integration)', () => {
   });
 
   it('carries the designed unique indexes on items', async () => {
-    const rows = await prisma.$queryRawUnsafe<
-      Array<{ indexname: string; indexdef: string }>
-    >(
+    const rows = await prisma.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
       `SELECT indexname, indexdef FROM pg_indexes
        WHERE schemaname = 'public' AND tablename = 'items'
        ORDER BY indexname`,

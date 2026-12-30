@@ -21,7 +21,7 @@ service owns.
 | Security events | `auth_events` (auth only) | 90 days after `created_at` | `maintenance-auth` |
 | Notification delivery ledger | `notifications` (notification only) | 90 days after `created_at` for `SENT` and `FAILED` rows; `QUEUED`/`SUPPRESSED` rows are never pruned | `maintenance-notification` |
 | Disabled push devices | `devices` (notification only) | 30 days after `updated_at` while `push_enabled = false` (dead FCM tokens or explicit opt-outs); re-registering re-enables the row before the sweep | `maintenance-notification` |
-| Orphaned item/category images | private MinIO bucket `bkdash-item-images`, prefixes `items/` and `categories/` | 24-hour grace window after upload; deleted only when neither `items.image_key` nor `item_categories.image_key` references the object | `maintenance-inventory` |
+| Orphaned item/category images (MinIO) | private MinIO bucket `bkdash-item-images`, prefixes `items/` and `categories/` | 24-hour grace window after upload; deleted only when neither `items.image_key` nor `item_categories.image_key` references the object. MinIO only; a Supabase Storage bucket is not swept by this job | `maintenance-inventory` |
 | Financial/audit documents | service tables, `audit_trail` | Not automatically pruned; kept for accounting and audit history | none |
 
 The retention indexes (`outbox_events_published_at_idx`,
@@ -40,18 +40,21 @@ enabled so a later notification can retry. The maintenance sweep only deletes
 rows that have stayed disabled for the whole 30-day window, which gives a
 re-registration (or an operator) time to re-enable the row.
 
-Item and category images are uploaded to the private MinIO bucket before an
-item or category references their key, and replacing or clearing a stored
-image deletes the old object on a best-effort basis. The inventory sweep
-catches the remaining orphans (cancelled uploads, failed attaches, or a delete
-that never reached MinIO): it lists `items/` and `categories/` under the
-bucket, ignores objects younger than the 24-hour grace window so an upload
-waiting to be attached is never removed, re-reads `items.image_key` and
-`item_categories.image_key` for each delete batch immediately before deleting,
-and removes only unreferenced keys. `maintenance-inventory` is the only
-maintenance job with the MinIO credentials and network path; run it with
-`--dry-run` to see the candidate/referenced/deleted counts without touching
-the bucket.
+Item and category images are uploaded to the private object store (Supabase
+Storage when configured, otherwise MinIO) before an item or category
+references their key, and replacing or clearing a stored image deletes the old
+object on a best-effort basis. The inventory sweep catches the remaining MinIO
+orphans (cancelled uploads, failed attaches, or a delete that never reached
+MinIO): it lists `items/` and `categories/` under the bucket, ignores objects
+younger than the 24-hour grace window so an upload waiting to be attached is
+never removed, re-reads `items.image_key` and `item_categories.image_key` for
+each delete batch immediately before deleting, and removes only unreferenced
+keys. `maintenance-inventory` is the only maintenance job with the MinIO
+credentials and network path; run it with `--dry-run` to see the
+candidate/referenced/deleted counts without touching the bucket. When
+inventory uses Supabase Storage the sweep has nothing to prune on MinIO;
+remove unreferenced objects from the Supabase dashboard (see
+`docs/runbooks/item-images-supabase.md`).
 
 ## Backups and broker definitions
 

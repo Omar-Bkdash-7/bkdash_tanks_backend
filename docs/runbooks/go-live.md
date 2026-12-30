@@ -26,7 +26,7 @@ Nothing writes to a database directly.
 | File | Columns | Notes |
 | --- | --- | --- |
 | `categories.csv` | name, nameEn, sortOrder | items name a category by its `name` |
-| `items.csv` | sku, type, name, unit, nameEn, category, groupCode, minStockLevel | `type` is RAW_MATERIAL, CONSUMABLE, FINISHED_GOOD or TRADED_GOOD; a FINISHED_GOOD needs its tank spec, so import those through the API |
+| `items.csv` | sku, type, name, unit, nameEn, category, groupCode, minStockLevel, imageKey | `type` is RAW_MATERIAL, CONSUMABLE, FINISHED_GOOD or TRADED_GOOD; a FINISHED_GOOD needs its tank spec, so import those through the API; `imageKey` is required on every row — upload the image with `POST /v1/items/images` first and put the returned `items/...` key here |
 | `price-lists.csv` | code, name, isDefault | prices are added later, per item |
 | `suppliers.csv` | code, name, phone, address, defaultCurrency, paymentTermsDays | |
 | `customers.csv` | code, type, name, phone, city, paymentTermsDays, creditLimitBase, pricelist | `type` is WHOLESALE, RETAIL or WALK_IN |
@@ -34,6 +34,10 @@ Nothing writes to a database directly.
 | `stock.csv` | sku, quantity, unitCostBase | becomes one OPENING document per item |
 | `customer-balances.csv` | customer, currency, amount, fxRate, note | signed: positive = the customer owes us |
 | `supplier-balances.csv` | supplier, currency, amount, fxRate, note | signed: positive = we owe the supplier |
+
+Every item row must carry an `imageKey` with the `items/` prefix; the import
+refuses a row without one. Upload the image first with `POST /v1/items/images`
+and copy the returned `imageKey` into the CSV.
 
 Amounts are plain decimals with at most two fraction digits, quantities at most
 three, unit costs at most six. `fxRate` is BASE per unit of the row's currency
@@ -117,6 +121,9 @@ edited in the database.
   unit is immutable once created, so fix the CSV, not the item.
 - **`unknown item` / `unknown customer` in `stock.csv` or a balance file** —
   the row's `sku`/`code` is missing, or its create failed earlier in the run.
+- **`imageKey is required`** — the row is missing its image key. Upload the
+  image through `POST /v1/items/images` and put the returned `items/...` key in
+  `items.csv`.
 - **`409 already_opened` on a balance you expected to write** — the party
   already has an opening in that currency. Correct it with a reversing entry.
 - **`invalid_fx_rate`** — a non-base currency with no `fxRate`, or a base

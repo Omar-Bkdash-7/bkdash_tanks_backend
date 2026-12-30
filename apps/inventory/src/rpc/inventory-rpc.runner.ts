@@ -19,7 +19,9 @@ import {
   INVENTORY_ITEMS_LIST_RPC,
   INVENTORY_ITEMS_RESOLVE_RPC,
   INVENTORY_ITEMS_UPDATE_RPC,
+  INVENTORY_UNITS_CREATE_RPC,
   INVENTORY_UNITS_LIST_RPC,
+  INVENTORY_UNITS_UPDATE_RPC,
   INVENTORY_AVAILABILITY_CHECK_RPC,
   INVENTORY_STOCK_BALANCES_LIST_RPC,
   INVENTORY_STOCK_LEDGER_LIST_RPC,
@@ -33,11 +35,7 @@ import {
   type MessagingSession,
   type RpcHandlerContext,
 } from '@bkdash/messaging';
-import {
-  OutboxService,
-  OutboxWorker,
-  PostgresOutboxWakeup,
-} from '@bkdash/outbox';
+import { OutboxService, OutboxWorker, PostgresOutboxWakeup } from '@bkdash/outbox';
 import { PurchaseInvoiceConsumer } from '../consumers/purchase-invoice.consumer.js';
 import { ProductionRunConsumer } from '../consumers/production-run.consumer.js';
 import { SalesConsumer } from '../consumers/sales.consumer.js';
@@ -86,7 +84,8 @@ export class InventoryRpcRunner {
 
   constructor(
     private readonly prisma: PrismaService,
-    @Optional() @Inject(INVENTORY_RPC_RABBIT_URL)
+    @Optional()
+    @Inject(INVENTORY_RPC_RABBIT_URL)
     private readonly rabbitUrl?: string,
     @Optional() @Inject(LOGGER) private readonly logger?: PinoLogger,
   ) {}
@@ -127,9 +126,7 @@ export class InventoryRpcRunner {
       new CategoriesService({ prisma: this.prisma, storage: imageStorage }),
     );
     const units = new UnitsRpcHandlers(new UnitsService(this.prisma));
-    const adjustments = new AdjustmentsRpcHandlers(
-      new AdjustmentsService({ prisma: this.prisma }),
-    );
+    const adjustments = new AdjustmentsRpcHandlers(new AdjustmentsService({ prisma: this.prisma }));
     const reads = new StockRpcHandlers(
       new StockReadsService({ prisma: this.prisma, storage: imageStorage }),
     );
@@ -137,9 +134,7 @@ export class InventoryRpcRunner {
     // Every item write carries the request's correlation id into its event;
     // the read queues ignore it.
     const server = new RpcServer(channel);
-    const queues: Array<
-      [string, (raw: unknown, ctx: RpcHandlerContext) => Promise<unknown>]
-    > = [
+    const queues: Array<[string, (raw: unknown, ctx: RpcHandlerContext) => Promise<unknown>]> = [
       [INVENTORY_ITEMS_CREATE_RPC, (raw, ctx) => items.handleCreate(raw, ctx)],
       [INVENTORY_ITEMS_UPDATE_RPC, (raw, ctx) => items.handleUpdate(raw, ctx)],
       [INVENTORY_ITEMS_ARCHIVE_RPC, (raw, ctx) => items.handleArchive(raw, ctx)],
@@ -151,11 +146,10 @@ export class InventoryRpcRunner {
       [INVENTORY_CATEGORIES_UPDATE_RPC, (raw) => categories.handleUpdate(raw)],
       [INVENTORY_CATEGORIES_DELETE_RPC, (raw) => categories.handleDelete(raw)],
       [INVENTORY_CATEGORIES_LIST_RPC, (raw) => categories.handleList(raw)],
-      [
-        INVENTORY_CATEGORIES_IMAGES_UPLOAD_RPC,
-        (raw) => categories.handleImageUpload(raw),
-      ],
+      [INVENTORY_CATEGORIES_IMAGES_UPLOAD_RPC, (raw) => categories.handleImageUpload(raw)],
       [INVENTORY_UNITS_LIST_RPC, (raw) => units.handleList(raw)],
+      [INVENTORY_UNITS_CREATE_RPC, (raw) => units.handleCreate(raw)],
+      [INVENTORY_UNITS_UPDATE_RPC, (raw) => units.handleUpdate(raw)],
       [INVENTORY_ADJUSTMENTS_CREATE_RPC, (raw) => adjustments.handleCreate(raw)],
       [INVENTORY_ADJUSTMENTS_UPDATE_RPC, (raw) => adjustments.handleUpdate(raw)],
       [INVENTORY_ADJUSTMENTS_CONFIRM_RPC, (raw) => adjustments.handleConfirm(raw)],

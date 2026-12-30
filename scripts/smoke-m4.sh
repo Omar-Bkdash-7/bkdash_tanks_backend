@@ -216,11 +216,11 @@ PRODUCT_SKU="SMOKE4-PRD-${STAMP}"
 
 say "5/14 create the raw material and the product"
 request POST /v1/items \
-  "{\"sku\":\"$RAW_SKU\",\"type\":\"RAW_MATERIAL\",\"name\":\"Smoke M4 steel\",\"unitCode\":\"KG\"}"
+  "{\"sku\":\"$RAW_SKU\",\"type\":\"RAW_MATERIAL\",\"name\":\"Smoke M4 steel\",\"unitCode\":\"KG\",\"imageKey\":\"items/$RAW_SKU.png\"}"
 expect_status 201 "create raw material"
 RAW_ID="$(json_string "$BODY" itemId)"
 request POST /v1/items \
-  "{\"sku\":\"$PRODUCT_SKU\",\"type\":\"FINISHED_GOOD\",\"name\":\"Smoke M4 tank\",\"unitCode\":\"PCS\",\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"blue\"}}"
+  "{\"sku\":\"$PRODUCT_SKU\",\"type\":\"FINISHED_GOOD\",\"name\":\"Smoke M4 tank\",\"unitCode\":\"PCS\",\"imageKey\":\"items/$PRODUCT_SKU.png\",\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"blue\"}}"
 expect_status 201 "create product"
 PRODUCT_ID="$(json_string "$BODY" itemId)"
 if [ -z "$RAW_ID" ] || [ -z "$PRODUCT_ID" ]; then die "the items came back without ids — $BODY"; fi

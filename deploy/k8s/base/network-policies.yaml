@@ -168,9 +168,10 @@ spec:
           port: 5672
 ---
 # Finance imports the USD→SYP parallel-market rate from a public HTTPS API on
-# `EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS` (default 300 s). This is the only
-# internet egress in the namespace: TCP 443 to public addresses, never to the
-# cluster's private, link-local or loopback ranges. Disabling the import
+# `EXCHANGE_RATE_IMPORT_INTERVAL_SECONDS` (default 300 s). Together with the
+# inventory Supabase path below, these are the only internet egress rules in
+# the namespace: TCP 443 to public addresses, never to the cluster's private,
+# link-local or loopback ranges. Disabling the import
 # (`EXCHANGE_RATE_IMPORT_ENABLED=false`) leaves manual finance entries working
 # without this path.
 apiVersion: networking.k8s.io/v1
@@ -250,6 +251,36 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+---
+# Supabase Storage (preferred when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+# are set in bkdash-infra): inventory reaches the project over public HTTPS.
+# The same narrow public-only TCP 443 rule as finance; a MinIO-only cluster
+# simply leaves the optional secret keys blank.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-inventory-supabase-egress
+  labels:
+    app.kubernetes.io/part-of: bkdash
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inventory
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

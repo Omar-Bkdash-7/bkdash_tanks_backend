@@ -68,6 +68,7 @@ const UNPROCESSABLE = new Set([
   'allocation_exceeds_outstanding',
   'allocation_exceeds_payment',
   'invalid_movement',
+  'image_required',
   'insufficient_stock',
   'nothing_to_restock',
   // hr (M5.4): a request that is well-formed but not acceptable.

@@ -251,7 +251,9 @@ async function poll(label, read, done, timeoutSeconds) {
     }
     await sleep(3000);
   }
-  throw new Error(`${label} did not settle in ${timeoutSeconds}s (last: ${String(last).slice(0, 120)})`);
+  throw new Error(
+    `${label} did not settle in ${timeoutSeconds}s (last: ${String(last).slice(0, 120)})`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -259,9 +261,12 @@ async function poll(label, read, done, timeoutSeconds) {
 // ---------------------------------------------------------------------------
 
 async function newestMessageId() {
-  const response = await fetch(`${config.mailpit}/api/v1/search?query=to%3A${encodeURIComponent(ADMIN_EMAIL)}`, {
-    signal: AbortSignal.timeout(10000),
-  });
+  const response = await fetch(
+    `${config.mailpit}/api/v1/search?query=to%3A${encodeURIComponent(ADMIN_EMAIL)}`,
+    {
+      signal: AbortSignal.timeout(10000),
+    },
+  );
   if (!response.ok) throw new Error(`Mailpit answered ${response.status} at ${config.mailpit}`);
   const text = await response.text();
   const match = text.match(/"ID":"([^"]*)"/);
@@ -275,7 +280,10 @@ async function signIn() {
   while (!messageId) {
     const response = await call('POST', '/v1/auth/otp/request', { email: ADMIN_EMAIL });
     if (response.status !== 202 && response.status !== 429 && response.status !== 200) {
-      fail(2, `the OTP request answered ${response.status}: ${String(response.text).slice(0, 160)}`);
+      fail(
+        2,
+        `the OTP request answered ${response.status}: ${String(response.text).slice(0, 160)}`,
+      );
     }
     const waitUntil = Date.now() + 25000;
     while (Date.now() < waitUntil) {
@@ -287,7 +295,8 @@ async function signIn() {
       await sleep(2000);
     }
     if (!messageId) {
-      if (Date.now() > deadline) fail(2, `no login mail for ${ADMIN_EMAIL} (is Mailpit port-forwarded?)`);
+      if (Date.now() > deadline)
+        fail(2, `no login mail for ${ADMIN_EMAIL} (is Mailpit port-forwarded?)`);
       log('the resend damper is holding the code; waiting 61s');
       await sleep(61000);
     }
@@ -319,6 +328,7 @@ async function prepare() {
     type: 'RAW_MATERIAL',
     name: 'Chaos drill steel',
     unitCode: 'KG',
+    imageKey: `items/${rawSku}.png`,
   });
   if (raw.status !== 201) fail(2, `creating the raw material answered ${raw.status}: ${raw.text}`);
   fixtures.rawId = findId(raw.json, 'itemId', 'id');
@@ -329,9 +339,11 @@ async function prepare() {
     type: 'FINISHED_GOOD',
     name: 'Chaos drill tank',
     unitCode: 'PCS',
+    imageKey: `items/${productSku}.png`,
     tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
   });
-  if (product.status !== 201) fail(2, `creating the product answered ${product.status}: ${product.text}`);
+  if (product.status !== 201)
+    fail(2, `creating the product answered ${product.status}: ${product.text}`);
   fixtures.productId = findId(product.json, 'itemId', 'id');
   if (!fixtures.productId) fail(2, `the product came back without an id: ${product.text}`);
 
@@ -339,7 +351,8 @@ async function prepare() {
     code: `CS-${STAMP}`,
     name: 'Chaos drill supplier',
   });
-  if (supplier.status !== 201) fail(2, `creating the supplier answered ${supplier.status}: ${supplier.text}`);
+  if (supplier.status !== 201)
+    fail(2, `creating the supplier answered ${supplier.status}: ${supplier.text}`);
   fixtures.supplierId = findId(supplier.json, 'supplierId', 'id');
   if (!fixtures.supplierId) fail(2, `the supplier came back without an id: ${supplier.text}`);
 
@@ -352,7 +365,8 @@ async function prepare() {
   fixtures.bomId = findId(bom.json, 'bomId', 'id');
   if (!fixtures.bomId) fail(2, `the recipe came back without an id: ${bom.text}`);
   const activated = await call('POST', `/v1/boms/${fixtures.bomId}/activate`, {});
-  if (activated.status !== 200) fail(2, `activating the recipe answered ${activated.status}: ${activated.text}`);
+  if (activated.status !== 200)
+    fail(2, `activating the recipe answered ${activated.status}: ${activated.text}`);
 
   const list = await call('POST', '/v1/price-lists', {
     code: `CP-${STAMP}`,
@@ -371,14 +385,17 @@ async function prepare() {
     priceListId,
     paymentTermsDays: 30,
   });
-  if (customer.status !== 201) fail(2, `creating the customer answered ${customer.status}: ${customer.text}`);
+  if (customer.status !== 201)
+    fail(2, `creating the customer answered ${customer.status}: ${customer.text}`);
   fixtures.customerId = findId(customer.json, 'customerId', 'id');
   if (!fixtures.customerId) fail(2, `the customer came back without an id: ${customer.text}`);
 
   // 2,000 KG of steel: enough that a sale never fails for want of stock, so a
   // rejection would be a defect rather than the domain refusing an order.
   await purchase(2000);
-  log(`fixtures ready: raw ${fixtures.rawId}, product ${fixtures.productId}, customer ${fixtures.customerId}`);
+  log(
+    `fixtures ready: raw ${fixtures.rawId}, product ${fixtures.productId}, customer ${fixtures.customerId}`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -397,11 +414,22 @@ async function purchase(quantity = 200) {
     fxRate: '1',
     lines: [{ itemId: fixtures.rawId, quantity: String(quantity), unitPrice: '10' }],
   });
-  if (draft.status !== 201) throw new Error(`purchase draft answered ${draft.status}: ${draft.text.slice(0, 160)}`);
+  if (draft.status !== 201)
+    throw new Error(`purchase draft answered ${draft.status}: ${draft.text.slice(0, 160)}`);
   const invoiceId = findId(draft.json, 'invoiceId', 'id');
-  if (!invoiceId) throw new Error(`purchase draft came back without an id: ${draft.text.slice(0, 160)}`);
-  const confirmed = await call('POST', `/v1/purchase-invoices/${invoiceId}/confirm`, {}, `${RUN_TAG}-pinv-${invoiceId}`, 2);
-  if (confirmed.status !== 200) throw new Error(`purchase confirm answered ${confirmed.status}: ${confirmed.text.slice(0, 160)}`);
+  if (!invoiceId)
+    throw new Error(`purchase draft came back without an id: ${draft.text.slice(0, 160)}`);
+  const confirmed = await call(
+    'POST',
+    `/v1/purchase-invoices/${invoiceId}/confirm`,
+    {},
+    `${RUN_TAG}-pinv-${invoiceId}`,
+    2,
+  );
+  if (confirmed.status !== 200)
+    throw new Error(
+      `purchase confirm answered ${confirmed.status}: ${confirmed.text.slice(0, 160)}`,
+    );
   stats.docs.purchases += 1;
   await poll(
     `purchase ${invoiceId}`,
@@ -417,11 +445,22 @@ async function production() {
     businessDate: DAY,
     outputs: [{ bomId: fixtures.bomId, goodQty: '5' }],
   });
-  if (planned.status !== 201) throw new Error(`production plan answered ${planned.status}: ${planned.text.slice(0, 160)}`);
+  if (planned.status !== 201)
+    throw new Error(`production plan answered ${planned.status}: ${planned.text.slice(0, 160)}`);
   const runId = findId(planned.json, 'runId', 'id');
-  if (!runId) throw new Error(`production plan came back without an id: ${planned.text.slice(0, 160)}`);
-  const completed = await call('POST', `/v1/production-runs/${runId}/complete`, {}, `${RUN_TAG}-run-${runId}`, 2);
-  if (completed.status !== 200) throw new Error(`production complete answered ${completed.status}: ${completed.text.slice(0, 160)}`);
+  if (!runId)
+    throw new Error(`production plan came back without an id: ${planned.text.slice(0, 160)}`);
+  const completed = await call(
+    'POST',
+    `/v1/production-runs/${runId}/complete`,
+    {},
+    `${RUN_TAG}-run-${runId}`,
+    2,
+  );
+  if (completed.status !== 200)
+    throw new Error(
+      `production complete answered ${completed.status}: ${completed.text.slice(0, 160)}`,
+    );
   stats.docs.production += 1;
   await poll(
     `production run ${runId}`,
@@ -440,14 +479,23 @@ async function sale() {
     deliveryMethod: 'PICKUP',
     lines: [{ itemId: fixtures.productId, quantity: '1' }],
   });
-  if (order.status !== 201) throw new Error(`order answered ${order.status}: ${order.text.slice(0, 160)}`);
+  if (order.status !== 201)
+    throw new Error(`order answered ${order.status}: ${order.text.slice(0, 160)}`);
   const orderId = findId(order.json, 'orderId', 'id');
   if (!orderId) throw new Error(`order came back without an id: ${order.text.slice(0, 160)}`);
   stats.docs.orders += 1;
 
-  const confirmedOrder = await call('POST', `/v1/orders/${orderId}/confirm`, {}, `${RUN_TAG}-ord-${orderId}`, 2);
+  const confirmedOrder = await call(
+    'POST',
+    `/v1/orders/${orderId}/confirm`,
+    {},
+    `${RUN_TAG}-ord-${orderId}`,
+    2,
+  );
   if (confirmedOrder.status !== 200 && confirmedOrder.status !== 409) {
-    throw new Error(`order confirm answered ${confirmedOrder.status}: ${confirmedOrder.text.slice(0, 160)}`);
+    throw new Error(
+      `order confirm answered ${confirmedOrder.status}: ${confirmedOrder.text.slice(0, 160)}`,
+    );
   }
   const reserved = await poll(
     `order ${orderId}`,
@@ -461,9 +509,11 @@ async function sale() {
   if (!reserved || findValue(reserved, 'reservationStatus') !== 'APPLIED') return;
 
   const draft = await call('POST', '/v1/invoices', { orderId });
-  if (draft.status !== 201) throw new Error(`invoice draft answered ${draft.status}: ${draft.text.slice(0, 160)}`);
+  if (draft.status !== 201)
+    throw new Error(`invoice draft answered ${draft.status}: ${draft.text.slice(0, 160)}`);
   const invoiceId = findId(draft.json, 'invoiceId', 'id');
-  if (!invoiceId) throw new Error(`invoice draft came back without an id: ${draft.text.slice(0, 160)}`);
+  if (!invoiceId)
+    throw new Error(`invoice draft came back without an id: ${draft.text.slice(0, 160)}`);
 
   // The same key on every retry: if the first confirm reached the service and
   // only the answer was lost, the repeat must return that same result instead
@@ -471,7 +521,9 @@ async function sale() {
   const key = `${RUN_TAG}-inv-${invoiceId}`;
   const confirmed = await call('POST', `/v1/invoices/${invoiceId}/confirm`, {}, key, 3);
   if (confirmed.status !== 200 && confirmed.status !== 409) {
-    throw new Error(`invoice confirm answered ${confirmed.status}: ${confirmed.text.slice(0, 160)}`);
+    throw new Error(
+      `invoice confirm answered ${confirmed.status}: ${confirmed.text.slice(0, 160)}`,
+    );
   }
   stats.docs.invoices += 1;
 
@@ -507,7 +559,8 @@ async function payment() {
     `${RUN_TAG}-pay-${paymentSeq}`,
     2,
   );
-  if (paid.status !== 201 && paid.status !== 200) throw new Error(`payment answered ${paid.status}: ${paid.text.slice(0, 160)}`);
+  if (paid.status !== 201 && paid.status !== 200)
+    throw new Error(`payment answered ${paid.status}: ${paid.text.slice(0, 160)}`);
   stats.docs.payments += 1;
 }
 
@@ -516,7 +569,8 @@ async function loadWorker(workerId, deadline) {
     // Production runs first more often than not: a sale needs a finished tank,
     // and the drill's own production is what puts one on the shelf.
     const roll = Math.random();
-    const operation = roll < 0.45 ? 'production' : roll < 0.85 ? 'sale' : roll < 0.95 ? 'payment' : 'purchase';
+    const operation =
+      roll < 0.45 ? 'production' : roll < 0.85 ? 'sale' : roll < 0.95 ? 'payment' : 'purchase';
     try {
       if (operation === 'production') await production();
       else if (operation === 'sale') await sale();
@@ -547,14 +601,29 @@ async function injectFault(kind) {
   const record = { round: 0, kind, at: new Date().toISOString(), recoveredInMs: 0, error: '' };
   try {
     if (kind === 'rabbitmq') {
-      const pods = await kubectl('get', 'pods', '-l', 'app.kubernetes.io/name=rabbitmq', '-o', 'jsonpath={.items[*].metadata.name}');
-      for (const pod of pods.split(/\s+/).filter(Boolean)) await kubectl('delete', 'pod', pod, '--wait=false');
+      const pods = await kubectl(
+        'get',
+        'pods',
+        '-l',
+        'app.kubernetes.io/name=rabbitmq',
+        '-o',
+        'jsonpath={.items[*].metadata.name}',
+      );
+      for (const pod of pods.split(/\s+/).filter(Boolean))
+        await kubectl('delete', 'pod', pod, '--wait=false');
       await kubectl('rollout', 'status', 'statefulset/rabbitmq', '--timeout=180s');
     } else if (kind === 'postgres') {
       await kubectl('rollout', 'restart', 'statefulset/postgres');
       await kubectl('rollout', 'status', 'statefulset/postgres', '--timeout=240s');
     } else {
-      const pods = await kubectl('get', 'pods', '-l', `app.kubernetes.io/name=${kind}`, '-o', 'jsonpath={.items[*].metadata.name}');
+      const pods = await kubectl(
+        'get',
+        'pods',
+        '-l',
+        `app.kubernetes.io/name=${kind}`,
+        '-o',
+        'jsonpath={.items[*].metadata.name}',
+      );
       const pod = pick(pods.split(/\s+/).filter(Boolean));
       if (!pod) throw new Error(`no ${kind} pod to delete`);
       await kubectl('delete', 'pod', pod, '--wait=false');
@@ -565,7 +634,9 @@ async function injectFault(kind) {
   }
   record.recoveredInMs = Date.now() - startedAt;
   faults.push(record);
-  log(`fault ${kind} ${record.error ? `failed: ${record.error}` : `recovered in ${Math.round(record.recoveredInMs / 1000)}s`}`);
+  log(
+    `fault ${kind} ${record.error ? `failed: ${record.error}` : `recovered in ${Math.round(record.recoveredInMs / 1000)}s`}`,
+  );
 }
 
 async function chaosLoop(round, deadline) {
@@ -576,11 +647,14 @@ async function chaosLoop(round, deadline) {
   const deck = [];
   const refill = () => {
     const kinds = ['rabbitmq', 'inventory', 'sales', 'postgres'];
-    while (kinds.length > 0) deck.push(kinds.splice(Math.floor(Math.random() * kinds.length), 1)[0]);
+    while (kinds.length > 0)
+      deck.push(kinds.splice(Math.floor(Math.random() * kinds.length), 1)[0]);
   };
 
   while (Date.now() < deadline) {
-    await sleep(randomBetween(Math.max(3, config.faultEverySeconds - 4), config.faultEverySeconds + 4) * 1000);
+    await sleep(
+      randomBetween(Math.max(3, config.faultEverySeconds - 4), config.faultEverySeconds + 4) * 1000,
+    );
     if (Date.now() >= deadline) break;
     if (deck.length === 0) refill();
     const kind = deck.shift();
@@ -607,7 +681,20 @@ const DATABASES = [
 async function sql(database, query) {
   const { stdout } = await run(
     'kubectl',
-    ['-n', config.namespace, 'exec', 'postgres-0', '--', 'psql', '-U', 'postgres', '-d', database, '-tAc', query],
+    [
+      '-n',
+      config.namespace,
+      'exec',
+      'postgres-0',
+      '--',
+      'psql',
+      '-U',
+      'postgres',
+      '-d',
+      database,
+      '-tAc',
+      query,
+    ],
     { timeout: 60000 },
   );
   return stdout.trim();
@@ -623,13 +710,25 @@ async function outboxBacklog() {
   for (const database of DATABASES) {
     const exists = await sql(database, `SELECT to_regclass('public.outbox_events') IS NOT NULL`);
     if (exists !== 't') continue;
-    total += await scalar(database, `SELECT count(*) FROM outbox_events WHERE published_at IS NULL`);
+    total += await scalar(
+      database,
+      `SELECT count(*) FROM outbox_events WHERE published_at IS NULL`,
+    );
   }
   return total;
 }
 
 async function queueBacklog() {
-  const lines = await kubectl('exec', 'rabbitmq-0', '--', 'rabbitmqctl', 'list_queues', 'name', 'messages_ready', 'messages_unacknowledged');
+  const lines = await kubectl(
+    'exec',
+    'rabbitmq-0',
+    '--',
+    'rabbitmqctl',
+    'list_queues',
+    'name',
+    'messages_ready',
+    'messages_unacknowledged',
+  );
   let ready = 0;
   let unacked = 0;
   const busy = [];
@@ -657,7 +756,10 @@ async function finishDrafts() {
     'bkdash_sales',
     `SELECT id FROM invoices WHERE customer_id = '${fixtures.customerId}' AND status = 'DRAFT'`,
   );
-  const ids = drafts.split('\n').map((line) => line.trim()).filter(Boolean);
+  const ids = drafts
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
   if (ids.length === 0) return;
   log(`finishing ${ids.length} draft invoice(s) the load left behind`);
   for (const id of ids) {
@@ -665,7 +767,10 @@ async function finishDrafts() {
     try {
       await call('POST', `/v1/invoices/${id}/confirm`, {}, key, 3);
     } catch (error) {
-      stats.failures.push({ operation: 'finishDrafts', error: String(error.message).slice(0, 160) });
+      stats.failures.push({
+        operation: 'finishDrafts',
+        error: String(error.message).slice(0, 160),
+      });
     }
   }
   await poll(
@@ -691,7 +796,8 @@ async function waitForQuiet() {
       outboxBacklog().catch(() => -1),
       queueBacklog().catch(() => ({ ready: -1, unacked: -1, busy: ['rabbitmq unreachable'] })),
     ]);
-    last = `outbox=${outbox} ready=${queues.ready} unacked=${queues.unacked}` +
+    last =
+      `outbox=${outbox} ready=${queues.ready} unacked=${queues.unacked}` +
       (queues.busy.length ? ` busy=${queues.busy.slice(0, 4).join(',')}` : '');
     if (outbox === 0 && queues.ready === 0 && queues.unacked === 0) streak += 1;
     else streak = 0;
@@ -720,7 +826,11 @@ async function checkInvariants() {
     'bkdash_sales',
     `SELECT count(*) FROM invoices WHERE customer_id = '${customer}' AND status = 'CONFIRMED' AND cogs_base IS NULL`,
   );
-  results.push({ name: 'every confirmed invoice has its COGS', ok: noCogs === 0, detail: `${noCogs} without cogs` });
+  results.push({
+    name: 'every confirmed invoice has its COGS',
+    ok: noCogs === 0,
+    detail: `${noCogs} without cogs`,
+  });
 
   // The cross-database comparison is done in two reads instead of dblink: the
   // invoice ids and their line counts from sales, the movement counts from
@@ -749,12 +859,17 @@ async function checkInvariants() {
       movementCounts.set(id, Number(count));
     }
   }
-  const wrongMovements = [...expected.entries()].filter(([id, lines]) => (movementCounts.get(id) || 0) !== lines);
+  const wrongMovements = [...expected.entries()].filter(
+    ([id, lines]) => (movementCounts.get(id) || 0) !== lines,
+  );
   results.push({
     name: 'one SALE movement per invoice line (no lost or doubled movement)',
     ok: wrongMovements.length === 0,
     detail: wrongMovements.length
-      ? `${wrongMovements.length} invoices differ, e.g. ${wrongMovements.slice(0, 3).map(([id, lines]) => `${id}: expected ${lines}, found ${movementCounts.get(id) || 0}`).join('; ')}`
+      ? `${wrongMovements.length} invoices differ, e.g. ${wrongMovements
+          .slice(0, 3)
+          .map(([id, lines]) => `${id}: expected ${lines}, found ${movementCounts.get(id) || 0}`)
+          .join('; ')}`
       : `${expected.size} invoices match`,
   });
 
@@ -783,8 +898,13 @@ async function checkInvariants() {
   const stockMismatches = [];
   for (const row of balances.split('\n').filter(Boolean)) {
     const [itemId, onHand, value, movedQty, movedValue] = row.trim().split('|');
-    if (Number(onHand) !== Number(movedQty) || Math.abs(Number(value) - Number(movedValue)) > 0.01) {
-      stockMismatches.push(`${itemId}: balance ${onHand}/${value} vs movements ${movedQty}/${movedValue}`);
+    if (
+      Number(onHand) !== Number(movedQty) ||
+      Math.abs(Number(value) - Number(movedValue)) > 0.01
+    ) {
+      stockMismatches.push(
+        `${itemId}: balance ${onHand}/${value} vs movements ${movedQty}/${movedValue}`,
+      );
     }
   }
   results.push({
@@ -842,7 +962,11 @@ async function checkInvariants() {
   });
 
   const outbox = await outboxBacklog();
-  results.push({ name: 'no unpublished outbox event left behind', ok: outbox === 0, detail: `${outbox} unpublished` });
+  results.push({
+    name: 'no unpublished outbox event left behind',
+    ok: outbox === 0,
+    detail: `${outbox} unpublished`,
+  });
 
   const queues = await queueBacklog();
   const deadLetters = queues.busy.filter((entry) => entry.includes('.dlq='));
@@ -865,7 +989,9 @@ async function waitForGateway() {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${config.gateway}/health/ready`, { signal: AbortSignal.timeout(5000) });
+      const response = await fetch(`${config.gateway}/health/ready`, {
+        signal: AbortSignal.timeout(5000),
+      });
       if (response.ok) return;
     } catch {
       // Not up yet.
@@ -881,7 +1007,9 @@ function roundHeader(round) {
 }
 
 async function main() {
-  log(`chaos drill ${RUN_TAG}: ${config.rounds} rounds, ${config.loadSeconds}s of load, ${config.workers} workers`);
+  log(
+    `chaos drill ${RUN_TAG}: ${config.rounds} rounds, ${config.loadSeconds}s of load, ${config.workers} workers`,
+  );
   await waitForGateway();
   await signIn();
   await prepare();
@@ -889,21 +1017,29 @@ async function main() {
   for (let round = 1; round <= config.rounds; round += 1) {
     roundHeader(round);
     const deadline = Date.now() + config.loadSeconds * 1000;
-    const workers = Array.from({ length: config.workers }, (_, index) => loadWorker(index + 1, deadline));
+    const workers = Array.from({ length: config.workers }, (_, index) =>
+      loadWorker(index + 1, deadline),
+    );
     const chaos = config.chaos ? chaosLoop(round, deadline) : Promise.resolve();
     if (!config.chaos) log('--no-chaos: the load runs without faults');
     await Promise.all([...workers, chaos]);
 
-    log(`${stats.docs.orders} orders, ${stats.docs.invoices} invoices, ${stats.docs.production} runs, ` +
-      `${stats.docs.payments} payments, ${stats.docs.purchases} purchases so far; ` +
-      `${stats.requests.failed} failed requests`);
+    log(
+      `${stats.docs.orders} orders, ${stats.docs.invoices} invoices, ${stats.docs.production} runs, ` +
+        `${stats.docs.payments} payments, ${stats.docs.purchases} purchases so far; ` +
+        `${stats.requests.failed} failed requests`,
+    );
   }
 
   await finishDrafts();
 
   log('waiting for the platform to drain (outbox empty, queues empty)');
   const quiet = await waitForQuiet();
-  log(quiet.quiet ? `quiet: ${quiet.detail}` : `NOT QUIET after ${config.settleSeconds}s: ${quiet.detail}`);
+  log(
+    quiet.quiet
+      ? `quiet: ${quiet.detail}`
+      : `NOT QUIET after ${config.settleSeconds}s: ${quiet.detail}`,
+  );
 
   log('checking the invariants');
   const results = await checkInvariants();
@@ -918,18 +1054,29 @@ async function main() {
 
   console.log('');
   console.log('================ summary ================');
-  console.log(`documents       ${stats.docs.orders} orders · ${stats.docs.invoices} invoices · ` +
-    `${stats.docs.production} production runs · ${stats.docs.payments} payments · ${stats.docs.purchases} purchases`);
-  console.log(`requests        ${stats.requests.ok} ok · ${stats.requests.failed} failed (a failure is the point of the drill)`);
-  console.log(`faults          ${faults.length} total ${JSON.stringify(faultsByKind)}` +
-    (faults.some((fault) => fault.error) ? ` · ${faults.filter((fault) => fault.error).length} did not recover` : ''));
+  console.log(
+    `documents       ${stats.docs.orders} orders · ${stats.docs.invoices} invoices · ` +
+      `${stats.docs.production} production runs · ${stats.docs.payments} payments · ${stats.docs.purchases} purchases`,
+  );
+  console.log(
+    `requests        ${stats.requests.ok} ok · ${stats.requests.failed} failed (a failure is the point of the drill)`,
+  );
+  console.log(
+    `faults          ${faults.length} total ${JSON.stringify(faultsByKind)}` +
+      (faults.some((fault) => fault.error)
+        ? ` · ${faults.filter((fault) => fault.error).length} did not recover`
+        : ''),
+  );
   if (stats.unsettled.length) {
-    console.log(`unsettled       ${stats.unsettled.length} document(s) did not settle during the load`);
+    console.log(
+      `unsettled       ${stats.unsettled.length} document(s) did not settle during the load`,
+    );
     for (const message of stats.unsettled.slice(0, 5)) console.log(`                ${message}`);
   }
   if (stats.failures.length) {
     console.log(`errors          ${stats.failures.length} (first ones):`);
-    for (const failure of stats.failures.slice(0, 5)) console.log(`                ${JSON.stringify(failure)}`);
+    for (const failure of stats.failures.slice(0, 5))
+      console.log(`                ${JSON.stringify(failure)}`);
   }
 
   const broken = results.filter((result) => !result.ok);

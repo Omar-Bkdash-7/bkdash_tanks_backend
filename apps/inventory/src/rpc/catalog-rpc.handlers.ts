@@ -10,6 +10,8 @@ import {
   parseItemResolveMessage,
   parseItemUpdateMessage,
   parseItemsListMessage,
+  parseUnitCreateMessage,
+  parseUnitUpdateMessage,
   parseUnitsListMessage,
   type CategoriesListResponse,
   type CategoryCreateResponse,
@@ -22,6 +24,8 @@ import {
   type ItemResolveResponse,
   type ItemUpdateResponse,
   type ItemsListResponse,
+  type UnitCreateResponse,
+  type UnitUpdateResponse,
   type UnitsListResponse,
 } from '@bkdash/contracts';
 import type { RpcHandlerContext } from '@bkdash/messaging';
@@ -47,24 +51,15 @@ import type { UnitsService } from '../catalog/units.service.js';
 export class ItemsRpcHandlers {
   constructor(private readonly items: ItemsService) {}
 
-  async handleCreate(
-    raw: unknown,
-    ctx: RpcHandlerContext = {},
-  ): Promise<ItemCreateResponse> {
+  async handleCreate(raw: unknown, ctx: RpcHandlerContext = {}): Promise<ItemCreateResponse> {
     return this.items.create(parseItemCreateMessage(raw), ctx);
   }
 
-  async handleUpdate(
-    raw: unknown,
-    ctx: RpcHandlerContext = {},
-  ): Promise<ItemUpdateResponse> {
+  async handleUpdate(raw: unknown, ctx: RpcHandlerContext = {}): Promise<ItemUpdateResponse> {
     return this.items.update(parseItemUpdateMessage(raw), ctx);
   }
 
-  async handleArchive(
-    raw: unknown,
-    ctx: RpcHandlerContext = {},
-  ): Promise<ItemArchiveResponse> {
+  async handleArchive(raw: unknown, ctx: RpcHandlerContext = {}): Promise<ItemArchiveResponse> {
     return this.items.archive(parseItemArchiveMessage(raw), ctx);
   }
 
@@ -115,5 +110,13 @@ export class UnitsRpcHandlers {
   async handleList(raw: unknown): Promise<UnitsListResponse> {
     parseUnitsListMessage(raw);
     return this.units.list();
+  }
+
+  async handleCreate(raw: unknown): Promise<UnitCreateResponse> {
+    return this.units.create(parseUnitCreateMessage(raw));
+  }
+
+  async handleUpdate(raw: unknown): Promise<UnitUpdateResponse> {
+    return this.units.update(parseUnitUpdateMessage(raw));
   }
 }

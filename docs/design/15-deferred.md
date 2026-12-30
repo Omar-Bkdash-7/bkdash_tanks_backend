@@ -15,6 +15,7 @@ Everything deferred is added later with new tables or optional columns without t
 | Piece-rate wages | Pay is daily or monthly | A `production_run_crew` table and a consumer in `hr` |
 | FX gain and loss | Simpler in v1 | A revaluation job that writes ADJUSTMENT entries |
 | Per-tank serial numbers (warranty) | Traceability per batch | A `serial_numbers` table linking an invoice line to a production run |
+| Attachments (documents) | Item and category images ship as `imageKey` in a private object store (Supabase Storage or MinIO) with signed links | A new entity reusing the same object store and signed-link pattern |
 | PDF invoices | No schema change | A generation library behind an endpoint in `sales` |
 | SMS, WhatsApp | OTP by email only; push (P0.7) already uses the device table | New channels in `notification` reusing `devices` |
 | OpenTelemetry tracing, gRPC | The correlation id in logs and RabbitMQ RPC are enough | Can be added later without schema changes |

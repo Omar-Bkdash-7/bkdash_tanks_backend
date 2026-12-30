@@ -270,14 +270,15 @@ describe('gateway inventory and procurement routes (e2e)', () => {
         name: 'E2E raw material',
         unitCode: 'KG',
         minStockLevel: '2',
+        imageKey: 'items/e2e-raw.png',
       })
       .expect(201);
     expect(created.body.item).toMatchObject({
       sku: 'E2E-RAW',
       version: 1,
-      imageKey: null,
-      imageUrl: null,
+      imageKey: 'items/e2e-raw.png',
     });
+    expect(created.body.item.imageUrl).toEqual(expect.any(String));
     state.itemId = created.body.item.itemId as string;
 
     const first = await http()
@@ -357,12 +358,48 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       '/bkdash-item-images/items/e2e.png',
     );
 
+    // Clearing the image is refused; the item keeps its image.
     const cleared = await http()
       .patch(`/v1/items/${state.itemId}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ imageKey: null })
+      .send({ imageKey: null });
+    expect(cleared.status).toBe(400);
+    expect(cleared.body.code).toBe('body_validation');
+    const kept = await http()
+      .get('/v1/items?search=E2E-RAW')
+      .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
-    expect(cleared.body.item).toMatchObject({ imageKey: null, imageUrl: null });
+    expect(kept.body.items[0]).toMatchObject({ imageKey: 'items/e2e.png' });
+  });
+
+  it('refuses to update a legacy item that has no image until one is supplied', async () => {
+    const inventoryPrisma = inventoryApp.get(InventoryPrisma);
+    const legacy = await inventoryPrisma.item.create({
+      data: {
+        sku: 'E2E-LEGACY-NO-IMAGE',
+        type: 'RAW_MATERIAL',
+        name: 'Legacy item without image',
+        unitCode: 'KG',
+        allowNegative: true,
+      },
+    });
+
+    const refused = await http()
+      .patch(`/v1/items/${legacy.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Legacy item renamed' });
+    expect(refused.status).toBe(422);
+    expect(refused.body.code).toBe('image_required');
+
+    const repaired = await http()
+      .patch(`/v1/items/${legacy.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ imageKey: 'items/e2e-legacy.png' })
+      .expect(200);
+    expect(repaired.body.item).toMatchObject({
+      name: 'Legacy item without image',
+      imageKey: 'items/e2e-legacy.png',
+    });
   });
 
   it('manages categories with sizes and images, refusing deletion while referenced', async () => {
@@ -370,11 +407,12 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .get('/v1/categories')
       .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
-    expect(listed.body.total).toBe(3);
+    expect(listed.body.total).toBe(4);
     const horizontal = (listed.body.categories as Array<Record<string, unknown>>).find(
       (category) => category.nameEn === 'Horizontal',
     );
     expect(horizontal?.sizes).toEqual([200, 250, 300, 500, 550, 650, 700, 750, 1000]);
+    expect(horizontal?.itemType).toBe('FINISHED_GOOD');
 
     const validPngBytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
@@ -411,6 +449,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .send({
         name: '\u0641\u0626\u0629 \u0627\u062e\u062a\u0628\u0627\u0631',
         nameEn: 'E2E category',
+        itemType: 'RAW_MATERIAL',
         sortOrder: 99,
         sizes: [1000, 500, 500],
         imageKey: uploaded.body.imageKey,
@@ -418,6 +457,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
       .expect(201);
     expect(created.body.category).toMatchObject({
       nameEn: 'E2E category',
+      itemType: 'RAW_MATERIAL',
       sizes: [500, 1000],
       imageKey: uploaded.body.imageKey,
     });
@@ -427,10 +467,11 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     const updated = await http()
       .patch(`/v1/categories/${categoryId}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ nameEn: 'E2E renamed', sizes: [2000], imageKey: null })
+      .send({ nameEn: 'E2E renamed', itemType: null, sizes: [2000], imageKey: null })
       .expect(200);
     expect(updated.body.category).toMatchObject({
       nameEn: 'E2E renamed',
+      itemType: null,
       sizes: [2000],
       imageKey: null,
       imageUrl: null,
@@ -455,6 +496,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
         name: 'Category referenced item',
         unitCode: 'KG',
         categoryId,
+        imageKey: 'items/e2e-cat-ref.png',
       })
       .expect(201);
     const refused = await http()
@@ -481,12 +523,93 @@ describe('gateway inventory and procurement routes (e2e)', () => {
     expect(missing.body.code).toBe('not_found');
   });
 
+  it('manages units with kinds and item-type availability', async () => {
+    const listed = await http()
+      .get('/v1/units')
+      .set('authorization', `Bearer ${staffToken}`)
+      .expect(200);
+    expect(listed.body.units).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'KG', kind: 'WEIGHT', itemTypes: [] }),
+      ]),
+    );
+
+    const created = await http()
+      .post('/v1/units')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        code: 'bag',
+        name: 'Bag',
+        nameEn: 'Bag',
+        kind: 'COUNT',
+        itemTypes: ['RAW_MATERIAL'],
+      })
+      .expect(201);
+    expect(created.body.unit).toMatchObject({
+      code: 'BAG',
+      name: 'Bag',
+      nameEn: 'Bag',
+      kind: 'COUNT',
+      itemTypes: ['RAW_MATERIAL'],
+    });
+
+    const duplicate = await http()
+      .post('/v1/units')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ code: 'BAG', name: 'Bag again', kind: 'COUNT' });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.code).toBe('duplicate_code');
+
+    const updated = await http()
+      .patch('/v1/units/BAG')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ nameEn: null, kind: 'WEIGHT', itemTypes: ['FINISHED_GOOD'] })
+      .expect(200);
+    expect(updated.body.unit).toMatchObject({
+      code: 'BAG',
+      nameEn: null,
+      kind: 'WEIGHT',
+      itemTypes: ['FINISHED_GOOD'],
+    });
+
+    await http()
+      .post('/v1/units')
+      .set('authorization', `Bearer ${staffToken}`)
+      .send({ code: 'NOPE', name: 'No', kind: 'COUNT' })
+      .expect(403);
+
+    const missing = await http()
+      .patch('/v1/units/NOPE')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ name: 'No unit' });
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('not_found');
+  });
+
   it('refuses a write without the permission and a duplicate SKU with 409', async () => {
     await http()
       .post('/v1/items')
       .set('authorization', `Bearer ${staffToken}`)
-      .send({ sku: 'E2E-RAW-2', type: 'RAW_MATERIAL', name: 'x', unitCode: 'KG' })
+      .send({
+        sku: 'E2E-RAW-2',
+        type: 'RAW_MATERIAL',
+        name: 'x',
+        unitCode: 'KG',
+        imageKey: 'items/e2e-raw-2.png',
+      })
       .expect(403);
+
+    const missingImage = await http()
+      .post('/v1/items')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        sku: 'E2E-NO-IMAGE',
+        type: 'RAW_MATERIAL',
+        name: 'No image',
+        unitCode: 'KG',
+      });
+    expect(missingImage.status).toBe(400);
+    expect(missingImage.body.code).toBe('body_validation');
 
     const duplicate = await http()
       .post('/v1/items')
@@ -496,6 +619,7 @@ describe('gateway inventory and procurement routes (e2e)', () => {
         type: 'RAW_MATERIAL',
         name: 'duplicate',
         unitCode: 'KG',
+        imageKey: 'items/e2e-raw-dup.png',
       });
     expect(duplicate.status).toBe(409);
   });

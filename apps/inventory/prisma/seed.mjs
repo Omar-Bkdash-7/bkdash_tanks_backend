@@ -37,9 +37,7 @@ import pg from 'pg';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error(
-    'seed: DATABASE_URL is required — run via `npm run db:seed -- inventory`',
-  );
+  console.error('seed: DATABASE_URL is required — run via `npm run db:seed -- inventory`');
   process.exit(1);
 }
 
@@ -49,11 +47,37 @@ if (!DATABASE_URL) {
 // escapes so every source file of this repository stays ASCII: the bytes are
 // the same Arabic text, the file carries no non-Latin letters.
 const UNITS = [
-  { code: 'KG', name: '\u0643\u064a\u0644\u0648\u063a\u0631\u0627\u0645', nameEn: 'Kilogram', kind: 'WEIGHT' },
-  { code: 'TON', name: '\u0637\u0646', nameEn: 'Ton', kind: 'WEIGHT' },
-  { code: 'L', name: '\u0644\u062a\u0631', nameEn: 'Litre', kind: 'VOLUME' },
-  { code: 'PCS', name: '\u0642\u0637\u0639\u0629', nameEn: 'Piece', kind: 'COUNT' },
+  {
+    code: 'KG',
+    name: '\u0643\u064a\u0644\u0648\u063a\u0631\u0627\u0645',
+    nameEn: 'Kilogram',
+    kind: 'WEIGHT',
+    itemTypes: ['RAW_MATERIAL', 'CONSUMABLE', 'TRADED_GOOD'],
+  },
+  {
+    code: 'TON',
+    name: '\u0637\u0646',
+    nameEn: 'Ton',
+    kind: 'WEIGHT',
+    itemTypes: ['RAW_MATERIAL', 'TRADED_GOOD'],
+  },
+  {
+    code: 'L',
+    name: '\u0644\u062a\u0631',
+    nameEn: 'Litre',
+    kind: 'VOLUME',
+    itemTypes: ['FINISHED_GOOD', 'CONSUMABLE', 'TRADED_GOOD'],
+  },
+  {
+    code: 'PCS',
+    name: '\u0642\u0637\u0639\u0629',
+    nameEn: 'Piece',
+    kind: 'COUNT',
+    itemTypes: ['RAW_MATERIAL', 'CONSUMABLE', 'FINISHED_GOOD', 'TRADED_GOOD'],
+  },
 ];
+
+const ITEM_TYPES = new Set(['RAW_MATERIAL', 'CONSUMABLE', 'FINISHED_GOOD', 'TRADED_GOOD']);
 
 // Item categories. The first three tank shapes are the defaults of the
 // `category_sizes` migration; listing them here too keeps the seed complete
@@ -64,42 +88,49 @@ const CATEGORIES = [
   {
     name: '\u0623\u0641\u0642\u064a\u0629',
     nameEn: 'Horizontal',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 10,
     sizes: [200, 250, 300, 500, 550, 650, 700, 750, 1000],
   },
   {
     name: '\u0639\u0645\u0648\u062f\u064a\u0629',
     nameEn: 'Vertical',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 20,
     sizes: [500, 1000, 1500, 2000, 3000, 5000],
   },
   {
     name: '\u0623\u0641\u0642\u064a\u0629 \u0623\u0633\u0637\u0648\u0627\u0646\u064a\u0629',
     nameEn: 'Horizontal cylindrical',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 30,
     sizes: [500, 1000, 2000],
   },
   {
     name: '\u062e\u0632\u0627\u0646\u0627\u062a \u0627\u0644\u0646\u0642\u0644',
     nameEn: 'Transport tanks',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 40,
     sizes: [],
   },
   {
     name: '\u062e\u0632\u0627\u0646\u0627\u062a \u0627\u0644\u062f\u0641\u0646',
     nameEn: 'Underground tanks',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 50,
     sizes: [],
   },
   {
     name: '\u062e\u0632\u0627\u0646\u0627\u062a \u0627\u0644\u0635\u0631\u0641 \u0627\u0644\u0635\u062d\u064a',
     nameEn: 'Septic tanks',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 60,
     sizes: [],
   },
   {
     name: '\u062e\u0632\u0627\u0646\u0627\u062a \u0643\u064a\u0645\u064a\u0627\u0626\u064a\u0629',
     nameEn: 'Chemical tanks',
+    itemType: 'FINISHED_GOOD',
     sortOrder: 70,
     sizes: [],
   },
@@ -108,30 +139,35 @@ const CATEGORIES = [
   {
     name: '\u0628\u0648\u0644\u064a\u0645\u0631 \u0628\u0648\u0644\u064a \u0625\u064a\u062b\u064a\u0644\u064a\u0646',
     nameEn: 'Polyethylene resin',
+    itemType: 'RAW_MATERIAL',
     sortOrder: 110,
     sizes: [],
   },
   {
     name: '\u0645\u0627\u0633\u062a\u0631 \u0628\u0627\u062a\u0634',
     nameEn: 'Masterbatch',
+    itemType: 'RAW_MATERIAL',
     sortOrder: 120,
     sizes: [],
   },
   {
     name: '\u0625\u0636\u0627\u0641\u0627\u062a \u0648\u0645\u062b\u0628\u062a\u0627\u062a',
     nameEn: 'Additives and stabilizers',
+    itemType: 'RAW_MATERIAL',
     sortOrder: 130,
     sizes: [],
   },
   {
     name: '\u0642\u0637\u0639 \u0648\u062a\u062c\u0647\u064a\u0632\u0627\u062a \u0627\u0644\u062e\u0632\u0627\u0646',
     nameEn: 'Tank fittings and parts',
+    itemType: 'RAW_MATERIAL',
     sortOrder: 140,
     sizes: [],
   },
   {
     name: '\u0645\u0648\u0627\u062f \u062a\u063a\u0644\u064a\u0641',
     nameEn: 'Packaging materials',
+    itemType: 'CONSUMABLE',
     sortOrder: 150,
     sizes: [],
   },
@@ -140,19 +176,31 @@ const CATEGORIES = [
   {
     name: '\u0648\u0642\u0648\u062f',
     nameEn: 'Fuel',
+    itemType: 'CONSUMABLE',
     sortOrder: 210,
     sizes: [],
   },
   {
     name: '\u0632\u064a\u0648\u062a \u0648\u0634\u062d\u0648\u0645',
     nameEn: 'Oils and lubricants',
+    itemType: 'CONSUMABLE',
     sortOrder: 220,
     sizes: [],
   },
   {
     name: '\u0642\u0637\u0639 \u063a\u064a\u0627\u0631',
     nameEn: 'Spare parts',
+    itemType: 'CONSUMABLE',
     sortOrder: 230,
+    sizes: [],
+  },
+
+  // Trading goods: bought and sold as they are.
+  {
+    name: '\u0628\u0636\u0627\u0626\u0639 \u0645\u062a\u0627\u062c\u0631\u0629',
+    nameEn: 'Trading goods',
+    itemType: 'TRADED_GOOD',
+    sortOrder: 310,
     sizes: [],
   },
 ];
@@ -290,11 +338,23 @@ for (const unit of UNITS) {
     console.error(`seed: unit ${unit.code} exceeds the column widths`);
     process.exit(1);
   }
+  for (const type of unit.itemTypes) {
+    if (!ITEM_TYPES.has(type)) {
+      console.error(`seed: unit ${unit.code} has an unknown item type ${type}`);
+      process.exit(1);
+    }
+  }
 }
 
 for (const category of CATEGORIES) {
   if (!category.name || category.name.length > 80 || category.nameEn.length > 80) {
     console.error(`seed: category ${category.nameEn} exceeds the column widths`);
+    process.exit(1);
+  }
+  if (!ITEM_TYPES.has(category.itemType)) {
+    console.error(
+      `seed: category ${category.nameEn} has an unknown item type ${category.itemType}`,
+    );
     process.exit(1);
   }
   if (category.sizes.some((size) => !Number.isInteger(size) || size <= 0)) {
@@ -303,7 +363,6 @@ for (const category of CATEGORIES) {
   }
 }
 
-const ITEM_TYPES = new Set(['RAW_MATERIAL', 'CONSUMABLE', 'FINISHED_GOOD', 'TRADED_GOOD']);
 for (const item of ITEMS) {
   if (!ITEM_TYPES.has(item.type)) {
     console.error(`seed: item ${item.sku} has an unknown type ${item.type}`);
@@ -332,11 +391,11 @@ try {
   let created = 0;
   for (const unit of UNITS) {
     const result = await pool.query(
-      `INSERT INTO units (code, name, name_en, kind)
-       VALUES ($1, $2, $3, $4::"UnitKind")
+      `INSERT INTO units (code, name, name_en, kind, item_types)
+       VALUES ($1, $2, $3, $4::"UnitKind", $5::"ItemType"[])
        ON CONFLICT (code) DO NOTHING
        RETURNING code`,
-      [unit.code, unit.name, unit.nameEn, unit.kind],
+      [unit.code, unit.name, unit.nameEn, unit.kind, unit.itemTypes],
     );
     created += result.rows.length;
   }
@@ -362,17 +421,22 @@ try {
     if (found.rows.length > 0) continue;
     const result = await pool.query(
       `INSERT INTO item_categories
-         (id, name, name_en, sort_order, is_active, sizes, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, true, $5::int[], now(), now())
+         (id, name, name_en, item_type, sort_order, is_active, sizes, created_at, updated_at)
+       VALUES ($1, $2, $3, $6::"ItemType", $4, true, $5::int[], now(), now())
        RETURNING id`,
-      [uuidV7(), category.name, category.nameEn, category.sortOrder, category.sizes],
+      [
+        uuidV7(),
+        category.name,
+        category.nameEn,
+        category.sortOrder,
+        category.sizes,
+        category.itemType,
+      ],
     );
     categoriesCreated += result.rows.length;
   }
 
-  const categoryRows = await pool.query(
-    `SELECT id, name, name_en FROM item_categories`,
-  );
+  const categoryRows = await pool.query(`SELECT id, name, name_en FROM item_categories`);
   const categoryByName = new Map();
   for (const row of categoryRows.rows) {
     categoryByName.set(row.name, row.id);
@@ -414,9 +478,7 @@ try {
   }
 
   const itemRows = await pool.query('SELECT count(*)::int AS n FROM items');
-  console.log(
-    `seed: ${itemsCreated} item(s) created; ${itemRows.rows[0].n} in total`,
-  );
+  console.log(`seed: ${itemsCreated} item(s) created; ${itemRows.rows[0].n} in total`);
 } catch (error) {
   console.error(`seed: failed — ${error.message}`);
   process.exit(1);

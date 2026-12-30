@@ -99,10 +99,12 @@ Bucket:     bkdash-item-images (created on first image upload, stays private)
 ```
 
 Use container names (`postgres`, `rabbitmq`, `redis`, `minio`, `mailpit`) inside
-the Compose network. Services that store item images (inventory) need
-`MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` and
-`MINIO_PUBLIC_ENDPOINT` (`http://localhost:9000` for signed links read by a
-browser).
+the Compose network. Services that store item images (inventory) use the local
+MinIO stack through `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`
+and `MINIO_PUBLIC_ENDPOINT` (`http://localhost:9000` for signed links read by a
+browser). Setting `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the
+inventory service's environment prefers Supabase Storage over MinIO instead
+(see `docs/runbooks/item-images-supabase.md`).
 
 ## Email delivery
 

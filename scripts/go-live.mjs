@@ -84,7 +84,10 @@ function parseArgs(argv) {
     }
     options[field] =
       field === 'currencies'
-        ? value.split(',').map((code) => code.trim().toUpperCase()).filter(Boolean)
+        ? value
+            .split(',')
+            .map((code) => code.trim().toUpperCase())
+            .filter(Boolean)
         : value;
   }
   if (!options.dir) fail(64, `no --dir\n${USAGE}`);
@@ -186,7 +189,10 @@ async function signIn() {
       email: options.adminEmail,
     });
     if (![200, 202, 429].includes(response.status)) {
-      fail(2, `the OTP request answered ${response.status}: ${String(response.text).slice(0, 160)}`);
+      fail(
+        2,
+        `the OTP request answered ${response.status}: ${String(response.text).slice(0, 160)}`,
+      );
     }
     const waitUntil = Date.now() + 25000;
     while (Date.now() < waitUntil) {
@@ -379,7 +385,10 @@ const planned = {
 async function page(route, field, limit) {
   const rows = [];
   for (let offset = 0; ; offset += limit) {
-    const response = await request('GET', `${route}${route.includes('?') ? '&' : '?'}limit=${limit}&offset=${offset}`);
+    const response = await request(
+      'GET',
+      `${route}${route.includes('?') ? '&' : '?'}limit=${limit}&offset=${offset}`,
+    );
     const list = response.json?.[field] ?? [];
     rows.push(...list);
     if (list.length < limit || rows.length >= (response.json?.total ?? 0)) break;
@@ -434,8 +443,7 @@ async function findOne(kind, route, field, key, match) {
   return found;
 }
 
-const findItem = (sku) =>
-  findOne('items', '/v1/items', 'items', sku, (row) => row.sku === sku);
+const findItem = (sku) => findOne('items', '/v1/items', 'items', sku, (row) => row.sku === sku);
 const findPriceList = (code) =>
   findOne('priceLists', '/v1/price-lists', 'priceLists', code, (row) => row.code === code);
 const findSupplier = (code) =>
@@ -543,6 +551,7 @@ async function planItems() {
     ['category', false],
     ['groupcode', false],
     ['minstocklevel', false],
+    ['imagekey', true],
   ]);
   if (table === null) return;
   const result = { file, rowCount: table.rows.length, errors: [...table.errors] };
@@ -562,7 +571,11 @@ async function planItems() {
     }
     seen.set(sku, line);
     if (!/^[A-Za-z0-9._-]{1,40}$/.test(sku)) {
-      addError(result, where, `sku "${sku}" may only carry letters, digits, dot, dash and underscore`);
+      addError(
+        result,
+        where,
+        `sku "${sku}" may only carry letters, digits, dot, dash and underscore`,
+      );
       continue;
     }
     const type = values.type;
@@ -590,6 +603,19 @@ async function planItems() {
       !planned.categories.has(categoryName)
     ) {
       addError(result, where, `unknown category "${categoryName}" (add it to categories.csv)`);
+      continue;
+    }
+    const imageKey = values.imagekey;
+    if (isBlank(imageKey)) {
+      addError(result, where, 'imageKey is required (upload the image first)');
+      continue;
+    }
+    if (imageKey.length > 200 || !/^items\//.test(imageKey)) {
+      addError(
+        result,
+        where,
+        `imageKey "${imageKey}" must start with "items/" and be at most 200 characters`,
+      );
       continue;
     }
     let minStockLevel;
@@ -624,6 +650,7 @@ async function planItems() {
           ...(category?.categoryId ? { categoryId: category.categoryId } : {}),
           ...(isBlank(values.groupcode) ? {} : { groupCode: values.groupcode }),
           ...(minStockLevel === undefined ? {} : { minStockLevel }),
+          imageKey,
         });
         if (response.status !== 201) {
           return { outcome: 'failed', message: reasonOf(response) };
@@ -732,7 +759,11 @@ async function planSuppliers() {
     let terms;
     if (!isBlank(values.paymenttermsdays)) {
       if (!/^\d{1,3}$/.test(values.paymenttermsdays)) {
-        addError(result, where, `paymentTermsDays "${values.paymenttermsdays}" is not a whole number`);
+        addError(
+          result,
+          where,
+          `paymentTermsDays "${values.paymenttermsdays}" is not a whole number`,
+        );
         continue;
       }
       terms = Number(values.paymenttermsdays);
@@ -745,7 +776,8 @@ async function planSuppliers() {
       ...(isBlank(values.defaultcurrency) ? {} : { defaultCurrency: values.defaultcurrency }),
       ...(terms === undefined ? {} : { paymentTermsDays: terms }),
     };
-    const existing = (await findSupplier(code)) ?? (planned.suppliers.has(code) ? { supplierId: null } : null);
+    const existing =
+      (await findSupplier(code)) ?? (planned.suppliers.has(code) ? { supplierId: null } : null);
     planned.suppliers.add(code);
     addRow({
       file,
@@ -807,11 +839,7 @@ async function planCustomers() {
       !(await findPriceList(priceListCode)) &&
       !planned.priceLists.has(priceListCode)
     ) {
-      addError(
-        result,
-        where,
-        `unknown price list "${priceListCode}" (add it to price-lists.csv)`,
-      );
+      addError(result, where, `unknown price list "${priceListCode}" (add it to price-lists.csv)`);
       continue;
     }
     let creditLimit;
@@ -829,12 +857,17 @@ async function planCustomers() {
     let terms;
     if (!isBlank(values.paymenttermsdays)) {
       if (!/^\d{1,3}$/.test(values.paymenttermsdays)) {
-        addError(result, where, `paymentTermsDays "${values.paymenttermsdays}" is not a whole number`);
+        addError(
+          result,
+          where,
+          `paymentTermsDays "${values.paymenttermsdays}" is not a whole number`,
+        );
         continue;
       }
       terms = Number(values.paymenttermsdays);
     }
-    const existing = (await findCustomer(code)) ?? (planned.customers.has(code) ? { customerId: null } : null);
+    const existing =
+      (await findCustomer(code)) ?? (planned.customers.has(code) ? { customerId: null } : null);
     planned.customers.add(code);
     addRow({
       file,
@@ -844,8 +877,7 @@ async function planCustomers() {
       reason: existing ? 'exists' : '',
       write: async () => {
         // The price list may have been created moments ago by this run.
-        const priceList =
-          priceListCode === '' ? undefined : (await findPriceList(priceListCode));
+        const priceList = priceListCode === '' ? undefined : await findPriceList(priceListCode);
         const response = await request('POST', '/v1/customers', {
           code,
           type: values.type,
@@ -984,8 +1016,7 @@ async function planStock() {
       addError(result, where, `unitCostBase ${unitCost.error}`);
       continue;
     }
-    const item =
-      (await findItem(sku)) ?? (planned.items.has(sku) ? { itemId: null } : null);
+    const item = (await findItem(sku)) ?? (planned.items.has(sku) ? { itemId: null } : null);
     if (!item) {
       addError(result, where, `unknown item "${sku}" (add it to items.csv)`);
       continue;
@@ -1009,9 +1040,7 @@ async function planStock() {
           type: 'OPENING',
           businessDate: options.businessDate,
           reason,
-          lines: [
-            { itemId, countedQty: quantity.value, unitCostBase: unitCost.value },
-          ],
+          lines: [{ itemId, countedQty: quantity.value, unitCostBase: unitCost.value }],
         });
         if (created.status !== 201) {
           return { outcome: 'failed', message: reasonOf(created) };
@@ -1155,10 +1184,7 @@ async function reconcile(rows) {
     if (!party) continue;
     const id = isCustomer ? party.customerId : party.supplierId;
     const route = isCustomer ? '/v1/customers' : '/v1/suppliers';
-    const response = await request(
-      'GET',
-      `${route}/${id}/statement?currency=${currency}`,
-    );
+    const response = await request('GET', `${route}/${id}/statement?currency=${currency}`);
     const balance = response.json?.closingBalance;
     if (balance === undefined) continue;
     lines.push(`  ${code} ${currency} closing ${balance}`);

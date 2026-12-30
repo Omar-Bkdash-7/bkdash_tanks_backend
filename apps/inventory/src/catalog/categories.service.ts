@@ -11,7 +11,7 @@ import type {
   ItemImageUploadMessage,
   ItemImageUploadResponse,
 } from '@bkdash/contracts';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { ItemType, Prisma } from '../generated/prisma/client.js';
 import { removeStoredImage, signImageUrl, storeUploadedImage } from './image-upload.js';
 import { DisabledItemImageStorage, type ItemImageStorage } from './item-image.storage.js';
 
@@ -32,6 +32,7 @@ type CategoryRow = {
   id: string;
   name: string;
   nameEn: string | null;
+  itemType: ItemType | null;
   sortOrder: number;
   isActive: boolean;
   sizes: number[];
@@ -49,6 +50,7 @@ function toCategorySnapshot(row: CategoryRow, imageUrl: string | null): Category
     categoryId: row.id,
     name: row.name,
     nameEn: row.nameEn,
+    itemType: row.itemType,
     sortOrder: row.sortOrder,
     isActive: row.isActive,
     sizes: row.sizes,
@@ -87,6 +89,7 @@ export class CategoriesService {
       data: {
         name: message.name,
         ...(message.nameEn === undefined ? {} : { nameEn: message.nameEn }),
+        ...(message.itemType === undefined ? {} : { itemType: message.itemType }),
         ...(message.sortOrder === undefined ? {} : { sortOrder: message.sortOrder }),
         sizes: normalizeSizes(message.sizes ?? []),
         imageKey: message.imageKey ?? null,
@@ -110,6 +113,7 @@ export class CategoriesService {
     };
     if (message.name !== undefined) data.name = message.name;
     if (message.nameEn !== undefined) data.nameEn = message.nameEn;
+    if (message.itemType !== undefined) data.itemType = message.itemType;
     if (message.sortOrder !== undefined) data.sortOrder = message.sortOrder;
     if (message.isActive !== undefined) data.isActive = message.isActive;
     if (message.sizes !== undefined) data.sizes = normalizeSizes(message.sizes);
