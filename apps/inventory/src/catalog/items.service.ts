@@ -56,6 +56,12 @@ type ItemUpdateDecision =
         | 'tank_spec_not_allowed';
     };
 
+/** What archive decided inside its transaction. */
+type ItemArchiveOutcome = {
+  item: ItemWithRelations;
+  previousImageKey: string | null;
+};
+
 /** What every snapshot needs beside the item row itself. */
 export const ITEM_INCLUDE = {
   unit: { select: { name: true } },
@@ -481,7 +487,7 @@ export class ItemsService {
     // publishes, the other re-reads an inactive row under the same lock and
     // answers the end state with no event (the redelivered-message case,
     // at speed).
-    const archived: ItemWithRelations | null = await this.prisma.$transaction(async (tx) => {
+    const archived: ItemArchiveOutcome | null = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRawUnsafe(
         `SELECT id FROM items WHERE id = $1::uuid FOR UPDATE`,
         message.itemId,
@@ -494,12 +500,16 @@ export class ItemsService {
         return null; // deleted underneath the fast-path read
       }
       if (!item.isActive) {
-        return item;
+        return { item, previousImageKey: null };
       }
       const updated = await tx.item.update({
         where: { id: item.id },
         data: {
           isActive: false,
+          // Archiving removes the item from the catalogue, so its picture is
+          // cleared in the same commit; the stored object is deleted after
+          // commit like an update's replaced image.
+          imageKey: null,
           updatedBy: message.actor.userId,
           version: { increment: 1 },
         },
@@ -525,13 +535,16 @@ export class ItemsService {
         }),
         { aggregateType: 'Item', aggregateId: updated.id },
       );
-      return updated;
+      return { item: updated, previousImageKey: item.imageKey };
     });
 
     if (archived === null) {
       return { ok: false, reason: 'not_found' };
     }
-    return { ok: true, item: await this.snapshotOf(archived) };
+    // An already-archived row has no picture; a fresh archive deletes the
+    // object the commit just unreferenced (best-effort, like an update).
+    await this.removeImage(archived.previousImageKey);
+    return { ok: true, item: await this.snapshotOf(archived.item) };
   }
 
   /** The catalogue search: archived rows are hidden unless asked for, and

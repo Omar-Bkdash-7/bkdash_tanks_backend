@@ -228,8 +228,16 @@ describe('inventory items and categories (integration)', () => {
       capacityLiters: 1000,
       color: 'Blue',
     });
-    expect(byFacets.total).toBe(1);
-    expect(byFacets.items[0].sku).toBe('TANK-1000-V-BLUE');
+    // The seeded catalogue carries a 1000 L blue horizontal tank beside the
+    // vertical one this suite creates; only the matching tanks come back.
+    expect(byFacets.total).toBe(2);
+    expect(byFacets.items.map((item) => item.sku)).toEqual(
+      expect.arrayContaining(['TANK-1000-V-BLUE', 'TNK-H-1000-BLU']),
+    );
+    for (const item of byFacets.items) {
+      expect(item.tankSpec?.capacityLiters).toBe(1000);
+      expect(item.tankSpec?.color).toBe('Blue');
+    }
   });
 
   it('refuses a SKU or unit change once the item has a movement', async () => {
@@ -339,14 +347,24 @@ describe('inventory items and categories (integration)', () => {
     expect(rows.filter((row) => row.payload.changeType === 'UPDATED')).toHaveLength(1);
   });
 
-  it('archives instead of deleting, answers "archived" on resolve, and is idempotent', async () => {
+  it('archives instead of deleting, removes its stored image, answers "archived" on resolve, and is idempotent', async () => {
+    const uploaded = await items.handleImageUpload({
+      actor: ACTOR,
+      contentType: 'image/png',
+      dataBase64: TINY_PNG.toString('base64'),
+    });
+    expect(uploaded.ok).toBe(true);
+    if (!uploaded.ok) return;
+    const imageKey = uploaded.image.imageKey;
+    expect(storage.objects.has(imageKey)).toBe(true);
+
     const created = await items.handleCreate({
       actor: ACTOR,
       sku: 'ARCHIVE-ME',
       type: 'TRADED_GOOD',
       name: 'Archived item',
       unitCode: 'PCS',
-      imageKey: 'items/archive-me.png',
+      imageKey,
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -356,7 +374,12 @@ describe('inventory items and categories (integration)', () => {
     expect(archived.ok).toBe(true);
     if (archived.ok) {
       expect(archived.item.isActive).toBe(false);
+      expect(archived.item.imageKey).toBeNull();
+      expect(archived.item.imageUrl).toBeNull();
     }
+    // The stored object disappears with the catalogue picture, not just the key.
+    expect(storage.objects.has(imageKey)).toBe(false);
+    expect(storage.removed.filter((key) => key === imageKey)).toHaveLength(1);
 
     const resolved = await items.handleResolve({ itemId });
     expect(resolved).toEqual({ ok: false, reason: 'archived' });
@@ -365,9 +388,15 @@ describe('inventory items and categories (integration)', () => {
     const listed = await items.handleList({});
     expect(listed.items.map((item) => item.sku)).not.toContain('ARCHIVE-ME');
 
-    // A second archive is the same end state and publishes no second event.
+    // A second archive is the same end state and publishes no second event
+    // (nor a second storage delete).
     const again = await items.handleArchive({ actor: ACTOR, itemId });
     expect(again.ok).toBe(true);
+    if (again.ok) {
+      expect(again.item.imageKey).toBeNull();
+      expect(again.item.imageUrl).toBeNull();
+    }
+    expect(storage.removed.filter((key) => key === imageKey)).toHaveLength(1);
     const rows = await outboxRows(itemId);
     expect(rows.filter((row) => row.payload.changeType === 'ARCHIVED')).toHaveLength(1);
   });
