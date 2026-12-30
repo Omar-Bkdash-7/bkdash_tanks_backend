@@ -226,7 +226,8 @@ npm run db:seed -- auth
 
 ### 5. Run the services
 
-Containerized subset with Compose (gateway, auth, notification, migrate):
+Full local stack with Compose (gateway, auth, notification, migrate, and the
+six domain services: inventory, procurement, production, sales, hr, finance):
 
 ```bash
 cd deploy/compose
@@ -355,9 +356,12 @@ Runtime image facts:
 - Health check uses Node fetch against `/health/live`.
 - Prunes development files and unused Prisma/libphonenumber builds (ADR-083).
 
-The Compose `apps` profile runs `auth`, `notification`, `gateway` and a one-shot
-`migrate` job. The migration job applies every service's committed migrations,
-including the domain services that run from source or on Kubernetes.
+The Compose `apps` profile runs all application services (`auth`,
+`notification`, `gateway`, `inventory`, `procurement`, `production`, `sales`,
+`hr` and `finance`) plus a one-shot `migrate` job. The gateway waits for the
+domain services to become healthy before it starts, so a fresh `compose up`
+does not send requests to queues with no consumer. The migration job applies
+every service's committed migrations.
 
 ## Kubernetes
 

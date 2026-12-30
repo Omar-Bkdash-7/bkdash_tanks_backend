@@ -23,16 +23,24 @@ projects.
 
 | Service | Container | Port | Notes |
 |---|---|---|---|
-| `gateway` | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | Only published app port |
+| `gateway` | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | Only published app port; waits for all services |
 | `auth` | `bkdash-auth` | internal `3000` | Talks to PostgreSQL, Redis and RabbitMQ |
 | `notification` | `bkdash-notification` | internal `3000` | Sends OTP and alert email through Mailpit or SMTP |
+| `inventory` | `bkdash-inventory` | internal `3000` | Catalog, stock and item images (Supabase or MinIO) |
+| `procurement` | `bkdash-procurement` | internal `3000` | Suppliers, purchases and payments |
+| `production` | `bkdash-production` | internal `3000` | Equipment, recipes, runs, fuel and reports |
+| `sales` | `bkdash-sales` | internal `3000` | Customers, orders, invoices and returns |
+| `hr` | `bkdash-hr` | internal `3000` | Workers, attendance and payroll |
+| `finance` | `bkdash-finance` | internal `3000` | Accounts, expenses, transfers and reports |
 | `apps-migrate` | `bkdash-migrate` | — | One-shot job applying migrations for all eight service databases |
-| `apps` build target | `bkdash/migrate:local` | — | Built from the `migrate` Dockerfile stage |
 
-The remaining domain services (`inventory`, `procurement`, `production`,
-`sales`, `hr`, `finance`) run from source or on Kubernetes. Their databases
-are still migrated by `apps-migrate` when the Compose `apps` profile starts,
-so they can be run from source or seeded without a separate migration step.
+The six domain services (`inventory`, `procurement`, `production`, `sales`,
+`hr`, `finance`) talk to the gateway over RabbitMQ. They start after
+`apps-migrate` completes and report healthy before the gateway starts, so a
+fresh `docker compose --profile apps up -d` serves data without running the
+domain services from source. `inventory` reads the optional Supabase keys from
+the repo-root `.env` (when it exists) and falls back to the compose MinIO
+service otherwise.
 
 ## Quick start
 
