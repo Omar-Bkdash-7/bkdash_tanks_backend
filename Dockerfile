@@ -189,8 +189,10 @@ RUN --mount=type=cache,target=/root/.npm \
 # migrate — the one-shot schema job (M1.10). Prisma's CLI is a devDependency,
 # so the slim runtime image cannot apply migrations; this stage keeps the
 # minimal CLI tree, the committed migrations, the repository's loop script
-# and the app configs. Compose runs it to completion before a service starts:
-#   node scripts/prisma-loop.mjs migrate-deploy auth notification
+# and the app configs. Compose runs it to completion before a service starts,
+# passing every domain service explicitly:
+#   node scripts/prisma-loop.mjs migrate-deploy auth inventory notification \
+#     procurement production sales hr finance
 # ---------------------------------------------------------------------------
 FROM node:24-slim AS migrate
 # Local convenience only: scripts/k8s-up.sh bakes the hash of the shared build

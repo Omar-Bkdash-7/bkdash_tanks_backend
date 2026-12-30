@@ -356,7 +356,8 @@ Runtime image facts:
 - Prunes development files and unused Prisma/libphonenumber builds (ADR-083).
 
 The Compose `apps` profile runs `auth`, `notification`, `gateway` and a one-shot
-`migrate` job. Other domain services run from source or on Kubernetes.
+`migrate` job. The migration job applies every service's committed migrations,
+including the domain services that run from source or on Kubernetes.
 
 ## Kubernetes
 

@@ -26,11 +26,13 @@ projects.
 | `gateway` | `bkdash-gateway` | `8081 → 3000` (`GATEWAY_PORT`) | Only published app port |
 | `auth` | `bkdash-auth` | internal `3000` | Talks to PostgreSQL, Redis and RabbitMQ |
 | `notification` | `bkdash-notification` | internal `3000` | Sends OTP and alert email through Mailpit or SMTP |
-| `apps-migrate` | `bkdash-migrate` | — | One-shot job applying auth and notification migrations |
+| `apps-migrate` | `bkdash-migrate` | — | One-shot job applying migrations for all eight service databases |
 | `apps` build target | `bkdash/migrate:local` | — | Built from the `migrate` Dockerfile stage |
 
 The remaining domain services (`inventory`, `procurement`, `production`,
-`sales`, `hr`, `finance`) run from source or on Kubernetes.
+`sales`, `hr`, `finance`) run from source or on Kubernetes. Their databases
+are still migrated by `apps-migrate` when the Compose `apps` profile starts,
+so they can be run from source or seeded without a separate migration step.
 
 ## Quick start
 
@@ -68,8 +70,10 @@ All five infrastructure services should report healthy.
 docker compose --profile apps up -d --build
 ```
 
-The migration job runs first. `auth` and `notification` start after it
-completes. Verify:
+The migration job runs first and applies every service's committed migrations
+(`auth`, `inventory`, `notification`, `procurement`, `production`, `sales`,
+`hr`, `finance`), including the domain services that run from source. `auth`
+and `notification` start after it completes. Verify:
 
 ```bash
 curl http://localhost:8081/health/live

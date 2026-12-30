@@ -216,7 +216,11 @@ services:
   # The migration job runs FIRST and to completion: Prisma's CLI is a
   # devDependency, so the slim runtime image cannot apply migrations — this
   # job builds the `migrate` stage and replays the committed migrations of
-  # both ledger services through the repo's own loop script.
+  # every domain service through the repo's own loop script. The domain
+  # services that run from source share these databases, so migrating all
+  # eight keeps their schemas (and seeds) current even though only auth,
+  # notification and the gateway run as containers here. The template app
+  # (`bkdash`) is intentionally not listed: it is not one of the eight.
   apps-migrate:
     profiles: ["apps"]
     build:
@@ -227,12 +231,30 @@ services:
     container_name: bkdash-migrate
     restart: "no"
     command:
-      ["node", "scripts/prisma-loop.mjs", "migrate-deploy", "auth", "notification"]
+      [
+        "node",
+        "scripts/prisma-loop.mjs",
+        "migrate-deploy",
+        "auth",
+        "inventory",
+        "notification",
+        "procurement",
+        "production",
+        "sales",
+        "hr",
+        "finance",
+      ]
     environment:
       # The loop script maps <SVC>_DATABASE_URL onto the DATABASE_URL the
       # per-app prisma.config.ts reads (scripts/prisma-loop.mjs).
       AUTH_DATABASE_URL: postgresql://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
+      INVENTORY_DATABASE_URL: postgresql://${INVENTORY_DB_USER}:${INVENTORY_DB_PASSWORD}@postgres:5432/${INVENTORY_DB_NAME}
       NOTIFICATION_DATABASE_URL: postgresql://${NOTIFICATION_DB_USER}:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${NOTIFICATION_DB_NAME}
+      PROCUREMENT_DATABASE_URL: postgresql://${PROCUREMENT_DB_USER}:${PROCUREMENT_DB_PASSWORD}@postgres:5432/${PROCUREMENT_DB_NAME}
+      PRODUCTION_DATABASE_URL: postgresql://${PRODUCTION_DB_USER}:${PRODUCTION_DB_PASSWORD}@postgres:5432/${PRODUCTION_DB_NAME}
+      SALES_DATABASE_URL: postgresql://${SALES_DB_USER}:${SALES_DB_PASSWORD}@postgres:5432/${SALES_DB_NAME}
+      HR_DATABASE_URL: postgresql://${HR_DB_USER}:${HR_DB_PASSWORD}@postgres:5432/${HR_DB_NAME}
+      FINANCE_DATABASE_URL: postgresql://${FINANCE_DB_USER}:${FINANCE_DB_PASSWORD}@postgres:5432/${FINANCE_DB_NAME}
     depends_on:
       postgres:
         condition: service_healthy
