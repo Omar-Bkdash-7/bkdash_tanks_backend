@@ -38,9 +38,10 @@ The six domain services (`inventory`, `procurement`, `production`, `sales`,
 `hr`, `finance`) talk to the gateway over RabbitMQ. They start after
 `apps-migrate` completes and report healthy before the gateway starts, so a
 fresh `docker compose --profile apps up -d` serves data without running the
-domain services from source. `inventory` reads the optional Supabase keys from
-the repo-root `.env` (when it exists) and falls back to the compose MinIO
-service otherwise.
+domain services from source. `inventory` receives only the optional Supabase
+variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+`SUPABASE_STORAGE_BUCKET`) from `deploy/compose/.env` and falls back to the
+compose MinIO service when the URL and service key are blank.
 
 ## Quick start
 
@@ -114,9 +115,10 @@ Use container names (`postgres`, `rabbitmq`, `redis`, `minio`, `mailpit`) inside
 the Compose network. Services that store item images (inventory) use the local
 MinIO stack through `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`
 and `MINIO_PUBLIC_ENDPOINT` (`http://localhost:9000` for signed links read by a
-browser). Setting `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the
-inventory service's environment prefers Supabase Storage over MinIO instead
-(see `docs/runbooks/item-images-supabase.md`).
+browser). Setting `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in
+`deploy/compose/.env` prefers Supabase Storage over MinIO instead; set
+`SUPABASE_STORAGE_BUCKET` to the bucket holding the existing image keys so
+stored items keep resolving (see `docs/runbooks/item-images-supabase.md`).
 
 ## Email delivery
 
@@ -215,7 +217,9 @@ See `.env.example` for all variables. Required values:
 
 Optional: `POSTGRES_PORT` (default 5434), `GATEWAY_PORT` (default 8081), MinIO
 ports and bucket name (`MINIO_PORT`, `MINIO_CONSOLE_PORT`, `MINIO_ACCESS_KEY`,
-`MINIO_BUCKET`, `MINIO_PUBLIC_ENDPOINT`), image version overrides.
+`MINIO_BUCKET`, `MINIO_PUBLIC_ENDPOINT`), Supabase Storage (`SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`), image version
+overrides.
 
 ## RabbitMQ and Redis configuration
 

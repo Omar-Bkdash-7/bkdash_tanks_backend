@@ -60,7 +60,8 @@ If the bucket is missing, the backend creates it through the Storage API with
 
 ## 4. Add the variables to `.env`
 
-Edit the backend root `.env` (`bkdash_backend/.env`):
+Edit the backend root `.env` (`bkdash_backend/.env`) for host-run services and
+seed runs:
 
 ```dotenv
 SUPABASE_URL=https://<project-ref>.supabase.co
@@ -68,8 +69,15 @@ SUPABASE_SERVICE_ROLE_KEY=<service_role or sb_secret key>
 SUPABASE_STORAGE_BUCKET=bkdash-item-images
 ```
 
-`SUPABASE_STORAGE_BUCKET` is optional and defaults to `bkdash-item-images`.
-The same three variables are listed (blank) in `.env.example`.
+For the Compose `apps` stack, put the same three variables in
+`deploy/compose/.env`; Compose forwards only these variables to the inventory
+container and does not load the repository root `.env`. Leave `SUPABASE_URL`
+and `SUPABASE_SERVICE_ROLE_KEY` blank to keep the MinIO fallback.
+
+`SUPABASE_STORAGE_BUCKET` is optional and defaults to `bkdash-item-images`, but
+it must match the bucket that already holds item image keys or existing links
+stop resolving. The same three variables are listed in both `.env.example`
+files.
 
 Do not commit `.env`. For deployment, set these values through your secret
 manager or Kubernetes/container environment, then restart the inventory

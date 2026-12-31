@@ -279,11 +279,10 @@ services:
     image: bkdash/inventory:local
     container_name: bkdash-inventory
     restart: unless-stopped
-    # Optional Supabase key pair lives in the repo-root .env; when absent the
-    # inventory service falls back to the MinIO service in this stack.
-    env_file:
-      - path: ../../.env
-        required: false
+    # Only the optional Supabase Storage settings are forwarded from the
+    # compose environment (deploy/compose/.env). When the URL and service key
+    # are blank the inventory service falls back to the MinIO service in this
+    # stack; the bucket must match the one holding existing image keys.
     environment:
       PORT: 3000
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -297,6 +296,9 @@ services:
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_BUCKET: ${MINIO_BUCKET:-bkdash-item-images}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-bkdash-item-images}
     depends_on:
       apps-migrate:
         condition: service_completed_successfully
