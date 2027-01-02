@@ -765,11 +765,6 @@ export class MeController {
     schema: { type: 'string', example: 'order-submit-018f0000-c1' },
   })
   @ApiResponse({ status: 201, description: 'The REQUESTED order' })
-  @ApiResponse({
-    status: 400,
-    description:
-      'body_validation — invalid body, including a PICKUP order without requestedDeliveryDate',
-  })
   @ApiResponse({ status: 403, description: 'A manual price without its claim' })
   @ApiResponse({ status: 422, description: 'Unknown item, no price or bad money' })
   @ApiResponse({ status: 409, description: 'key_conflict or request_in_progress' })

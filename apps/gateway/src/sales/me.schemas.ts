@@ -121,9 +121,9 @@ export const catalogResponseSchema = z
         })
         .strict(),
     ),
-    unpriced: z.array(unpricedCatalogItemSchema),
+    unpriced: z.array(unpricedCatalogItemSchema).optional(),
     /** Active inventory categories that have at least one priced item. */
-    categories: z.array(catalogCategorySchema),
+    categories: z.array(catalogCategorySchema).optional(),
     total: z.int().min(0),
     limit: z.int().min(1).max(200),
     offset: z.int().min(0),

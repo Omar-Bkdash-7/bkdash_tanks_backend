@@ -7739,7 +7739,14 @@
             }
           },
           "400": {
-            "description": "body_validation — invalid body, including a PICKUP order without requestedDeliveryDate"
+            "description": "Body, query, path or header failed schema validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing, invalid or revoked access token",
@@ -22191,8 +22198,6 @@
           "priceListId",
           "priceListCode",
           "items",
-          "unpriced",
-          "categories",
           "total",
           "limit",
           "offset"
