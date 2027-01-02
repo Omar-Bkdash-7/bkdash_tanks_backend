@@ -80,13 +80,32 @@ export class FirebasePushSender implements PushSender {
   constructor(private readonly firebase: FirebaseService) {}
 
   async send(message: PushMessage): Promise<PushSendResult> {
-    const providerMessageId = await this.firebase.messaging.send({
-      token: message.token,
-      notification: { title: message.title, body: message.body },
-      data: message.data,
-    });
+    const providerMessageId = await this.firebase.messaging.send(toAdminMessage(message));
     return { providerMessageId };
   }
+}
+
+/** Android channel the app creates with high importance for heads-up alerts. */
+export const PUSH_ANDROID_CHANNEL_ID = 'bkdash_notifications';
+
+/** High-priority FCM message: heads-up when backgrounded, notification payload for the OS tray. */
+function toAdminMessage(message: PushMessage) {
+  return {
+    token: message.token,
+    notification: { title: message.title, body: message.body },
+    data: message.data,
+    android: {
+      priority: 'high' as const,
+      notification: {
+        channelId: PUSH_ANDROID_CHANNEL_ID,
+        sound: 'default',
+      },
+    },
+    apns: {
+      headers: { 'apns-priority': '10' },
+      payload: { aps: { sound: 'default' } },
+    },
+  };
 }
 
 /**
@@ -97,11 +116,7 @@ export function firebasePushSender(messaging: Pick<Messaging, 'send'>): PushSend
   return {
     enabled: true,
     async send(message) {
-      const providerMessageId = await messaging.send({
-        token: message.token,
-        notification: { title: message.title, body: message.body },
-        data: message.data,
-      });
+      const providerMessageId = await messaging.send(toAdminMessage(message));
       return { providerMessageId };
     },
   };

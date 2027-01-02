@@ -15,6 +15,7 @@ import {
   type StockLedgerRow,
 } from '@bkdash/contracts';
 import { decimalOf } from '@bkdash/money';
+import { signImageUrlMap } from '../catalog/image-upload.js';
 import {
   DisabledItemImageStorage,
   type ItemImageStorage,
@@ -128,15 +129,6 @@ export class StockReadsService {
     this.storage = options.storage ?? new DisabledItemImageStorage();
   }
 
-  private async imageUrlOf(imageKey: string | null): Promise<string | null> {
-    if (imageKey === null) return null;
-    try {
-      return await this.storage.signedUrl(imageKey);
-    } catch {
-      return null;
-    }
-  }
-
   async listBalances(
     message: BalancesListMessage,
   ): Promise<BalancesListResponse> {
@@ -180,40 +172,42 @@ export class StockReadsService {
       message.offset,
     );
 
-    const balances = await Promise.all(
-      rows.map(async (row): Promise<StockBalanceRow> => {
-        const imageUrl = await this.imageUrlOf(row.image_key);
-        return {
-          itemId: row.item_id,
-          sku: row.sku,
-          name: row.name,
-          nameEn: row.name_en,
-          type: row.type,
-          unitCode: row.unit_code,
-          unitName: row.unit_name,
-          imageKey: row.image_key,
-          imageUrl,
-          onHand: decimalOf(row.on_hand).toString(),
-          reserved: decimalOf(row.reserved).toString(),
-          available: decimalOf(row.available).toString(),
-          minStockLevel:
-            row.min_stock_level === null
-              ? null
-              : decimalOf(row.min_stock_level).toString(),
-          lowStock: row.low_stock,
-          lastMovementAt:
-            row.last_movement_at === null
-              ? null
-              : row.last_movement_at.toISOString(),
-          ...(costsVisible
-            ? {
-                avgCostBase: decimalOf(row.avg_cost_base).toString(),
-                valueBase: decimalOf(row.value_base).toString(),
-              }
-            : {}),
-        };
-      }),
+    const imageUrls = await signImageUrlMap(
+      this.storage,
+      rows.flatMap((row) => (row.image_key === null ? [] : [row.image_key])),
     );
+    const balances = rows.map((row): StockBalanceRow => {
+      const imageUrl = row.image_key === null ? null : (imageUrls.get(row.image_key) ?? null);
+      return {
+        itemId: row.item_id,
+        sku: row.sku,
+        name: row.name,
+        nameEn: row.name_en,
+        type: row.type,
+        unitCode: row.unit_code,
+        unitName: row.unit_name,
+        imageKey: row.image_key,
+        imageUrl,
+        onHand: decimalOf(row.on_hand).toString(),
+        reserved: decimalOf(row.reserved).toString(),
+        available: decimalOf(row.available).toString(),
+        minStockLevel:
+          row.min_stock_level === null
+            ? null
+            : decimalOf(row.min_stock_level).toString(),
+        lowStock: row.low_stock,
+        lastMovementAt:
+          row.last_movement_at === null
+            ? null
+            : row.last_movement_at.toISOString(),
+        ...(costsVisible
+          ? {
+              avgCostBase: decimalOf(row.avg_cost_base).toString(),
+              valueBase: decimalOf(row.value_base).toString(),
+            }
+          : {}),
+      };
+    });
 
     return {
       ok: true,

@@ -11,6 +11,7 @@ import {
   AUTH_USER_SET_PERMISSIONS_RPC,
   AUTH_USER_SET_STATUS_RPC,
   AUTH_USERS_BY_PERMISSION_RPC,
+  AUTH_USERS_BY_ROLE_RPC,
   AUTH_USERS_LIST_RPC,
   OTP_SEND_COMMAND,
   newEventId,
@@ -223,6 +224,11 @@ export class AuthRpcRunner {
         userAdminHandlers.handleByPermission(raw, ctx),
       ),
     );
+    consumerTags.push(
+      await server.serve(AUTH_USERS_BY_ROLE_RPC, (raw) =>
+        userAdminHandlers.handleByRole(raw),
+      ),
+    );
 
     // The outbox side: assert the events exchange (idempotent), then publish
     // due rows on a CONFIRM channel — the worker resolves per-row only after
@@ -267,6 +273,7 @@ export class AuthRpcRunner {
           AUTH_USER_SET_STATUS_RPC,
           AUTH_USERS_LIST_RPC,
           AUTH_USERS_BY_PERMISSION_RPC,
+          AUTH_USERS_BY_ROLE_RPC,
         ],
       },
       'auth.rpc.serving',

@@ -22,7 +22,7 @@ import {
 import type { RpcHandlerContext } from '@bkdash/messaging';
 import { OutboxService } from '@bkdash/outbox';
 import type { Prisma } from '../generated/prisma/client.js';
-import { removeStoredImage, signImageUrl, storeUploadedImage } from './image-upload.js';
+import { removeStoredImage, signImageUrl, signImageUrlMap, storeUploadedImage } from './image-upload.js';
 import { DisabledItemImageStorage, type ItemImageStorage } from './item-image.storage.js';
 
 /** Structural surface the catalogue needs (a client or a transaction). */
@@ -591,9 +591,15 @@ export class ItemsService {
       this.prisma.item.count({ where }),
     ]);
 
+    const imageUrls = await signImageUrlMap(
+      this.storage,
+      items.flatMap((item: ItemWithRelations) => (item.imageKey === null ? [] : [item.imageKey])),
+    );
     return {
       ok: true,
-      items: await Promise.all(items.map((item: ItemWithRelations) => this.snapshotOf(item))),
+      items: items.map((item: ItemWithRelations) =>
+        toItemSnapshot(item, item.imageKey === null ? null : (imageUrls.get(item.imageKey) ?? null)),
+      ),
       total,
       limit: message.limit,
       offset: message.offset,
@@ -633,13 +639,15 @@ export class ItemsService {
       where: { id: { in: message.itemIds } },
       select: { id: true, imageKey: true },
     });
-    const images = await Promise.all(
-      rows.map(async (row) => ({
-        itemId: row.id,
-        imageKey: row.imageKey,
-        imageUrl: await this.imageUrlOf(row.imageKey),
-      })),
+    const imageUrls = await signImageUrlMap(
+      this.storage,
+      rows.flatMap((row) => (row.imageKey === null ? [] : [row.imageKey])),
     );
+    const images = rows.map((row) => ({
+      itemId: row.id,
+      imageKey: row.imageKey,
+      imageUrl: row.imageKey === null ? null : (imageUrls.get(row.imageKey) ?? null),
+    }));
     return { ok: true, images };
   }
 }

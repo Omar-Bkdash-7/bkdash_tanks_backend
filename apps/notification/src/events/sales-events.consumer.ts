@@ -1,9 +1,11 @@
 import {
+  INVENTORY_ITEM_CHANGED_EVENT,
   INVENTORY_MOVEMENTS_REJECTED_EVENT,
   SALES_CUSTOMER_APPROVED_EVENT,
   SALES_ORDER_CANCELLED_EVENT,
   SALES_ORDER_CONFIRMED_EVENT,
   SALES_ORDER_REQUESTED_EVENT,
+  inventoryItemChangedDataSchema,
   inventoryMovementsRejectedDataSchema,
   salesCustomerApprovedDataSchema,
   salesOrderCancelledDataSchema,
@@ -22,6 +24,9 @@ import type { StaffRecipients } from './staff-recipients.js';
 /** The queue pair of the sales → notification events (M4.3). */
 export const NOTIFICATION_SALES_QUEUE = 'notification.sales';
 export const NOTIFICATION_SALES_DLQ = 'notification.sales.dlq';
+/** The queue pair of the inventory → notification events. */
+export const NOTIFICATION_INVENTORY_QUEUE = 'notification.inventory';
+export const NOTIFICATION_INVENTORY_DLQ = 'notification.inventory.dlq';
 
 /** The permission whose holders are alerted about a new customer order. */
 export const ORDER_ALERT_PERMISSION = 'sales:write';
@@ -37,7 +42,10 @@ export const ORDER_ALERT_PERMISSION = 'sales:write';
  * - `sales.order.confirmed.v1` / `sales.order.cancelled.v1` (P0.7): the
  *   linked customer gets a status push when the event carries their auth id;
  * - `inventory.movements-rejected.v1` for a `SALES_INVOICE` (P0.7): staff
- *   holding `sales:write` learn an invoice could not be posted.
+ *   holding `sales:write` learn an invoice could not be posted;
+ * - `inventory.item.changed.v1` with `CREATED` for a `FINISHED_GOOD`: every
+ *   ACTIVE customer gets a push that a new item is in the catalogue; raw
+ *   materials, consumables and traded goods are internal and never notified.
  *
  * Push payloads carry ids, types and order status only; no order number,
  * total or customer details leave the e-mail channel. The row is recorded before
@@ -55,14 +63,10 @@ export class SalesEventsConsumer extends EventConsumer {
     notifications: NotificationService,
     recipients: StaffRecipients,
     options?: EventConsumerOptions,
+    queue: string = NOTIFICATION_SALES_QUEUE,
+    dlq: string = NOTIFICATION_SALES_DLQ,
   ) {
-    super(
-      channel,
-      NOTIFICATION_SALES_QUEUE,
-      NOTIFICATION_SALES_DLQ,
-      undefined,
-      options,
-    );
+    super(channel, queue, dlq, undefined, options);
     this.notifications = notifications;
     this.recipients = recipients;
   }
@@ -167,6 +171,25 @@ export class SalesEventsConsumer extends EventConsumer {
       return;
     }
 
+    if (envelope.type === INVENTORY_ITEM_CHANGED_EVENT) {
+      const data = inventoryItemChangedDataSchema.parse(envelope.data);
+      if (data.changeType !== 'CREATED' || data.type !== 'FINISHED_GOOD') {
+        return;
+      }
+      const customers = (await this.recipients.customers?.()) ?? [];
+      for (const customer of customers) {
+        await this.notifications.deliverPush({
+          template: 'ITEM_CREATED',
+          userId: customer.userId,
+          params: {},
+          data: { type: 'ITEM_CREATED', itemId: data.itemId },
+          sourceEventId: envelope.id,
+          correlationId: envelope.correlationId,
+        });
+      }
+      return;
+    }
+
     if (envelope.type === INVENTORY_MOVEMENTS_REJECTED_EVENT) {
       const data = inventoryMovementsRejectedDataSchema.parse(envelope.data);
       if (data.sourceType !== 'SALES_INVOICE') {
@@ -196,5 +219,6 @@ export class SalesEventsConsumer extends EventConsumer {
   static readonly patterns = [
     ...SalesEventsConsumer.salesPatterns,
     INVENTORY_MOVEMENTS_REJECTED_EVENT,
+    INVENTORY_ITEM_CHANGED_EVENT,
   ] as const;
 }

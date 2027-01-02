@@ -11,6 +11,7 @@ export const PUSH_TEMPLATE_NAMES = [
   'ORDER_REQUESTED',
   'ORDER_STATUS_CHANGED',
   'INVOICE_REJECTED',
+  'ITEM_CREATED',
 ] as const;
 
 export type PushTemplateName = (typeof PUSH_TEMPLATE_NAMES)[number];
@@ -52,6 +53,13 @@ const TEMPLATES: Record<PushTemplateName, PushTemplate> = {
     body: {
       ar: () => 'تعذر ترحيل فاتورة مبيعات؛ راجع الفواتير في لوحة التحكم.',
       en: () => 'A sales invoice could not be posted; review invoices in the dashboard.',
+    },
+  },
+  ITEM_CREATED: {
+    title: { ar: 'صنف جديد في الكتالوج', en: 'New item in the catalogue' },
+    body: {
+      ar: () => 'أضفنا صنفًا جديدًا. تصفّح الكتالوج لرؤيته وسعره.',
+      en: () => 'A new item was added. Browse the catalogue to see it and its price.',
     },
   },
 };

@@ -22,6 +22,8 @@ export const meCatalogQuerySchema = z
   .object({
     currency: salesCurrencySchema.optional(),
     search: z.string().trim().min(1).max(120).optional(),
+    /** Only priced items in this inventory category. */
+    categoryId: z.uuid().optional(),
     limit: z.coerce.number().int().min(1).max(200).default(100),
     offset: z.coerce.number().int().min(0).default(0),
   })
@@ -83,6 +85,26 @@ const catalogItemImageSchema = z
   .object({
     imageKey: z.string().min(1).max(200).nullable().optional(),
     imageUrl: z.url().nullable().optional(),
+    /** Inventory category of the item; null when it has none. */
+    categoryId: z.uuid().nullable().optional(),
+  })
+  .strict();
+
+const catalogCategorySchema = z
+  .object({ categoryId: z.uuid(), name: z.string().min(1).max(80) })
+  .strict();
+
+/**
+ * An active inventory item that has no price in this customer's price list.
+ * It is named at the top of the catalog so the customer does not mistake the
+ * missing row for missing data; it stays out of `items` because it cannot be
+ * priced or ordered yet.
+ */
+const unpricedCatalogItemSchema = z
+  .object({
+    itemId: z.uuid(),
+    itemSku: z.string().min(1).max(40),
+    itemName: z.string().min(1).max(160),
   })
   .strict();
 
@@ -99,6 +121,9 @@ export const catalogResponseSchema = z
         })
         .strict(),
     ),
+    unpriced: z.array(unpricedCatalogItemSchema),
+    /** Active inventory categories that have at least one priced item. */
+    categories: z.array(catalogCategorySchema),
     total: z.int().min(0),
     limit: z.int().min(1).max(200),
     offset: z.int().min(0),
@@ -106,9 +131,22 @@ export const catalogResponseSchema = z
   .strict();
 
 // The key travels in the header (`Idempotency-Key`), never in the body.
-export const createOrderBodySchema = orderCreateMessageSchema.omit({
-  actor: true,
-  source: true,
-  customerId: true,
-  idempotencyKey: true,
-});
+export const createOrderBodySchema = orderCreateMessageSchema
+  .omit({
+    actor: true,
+    source: true,
+    customerId: true,
+    idempotencyKey: true,
+  })
+  .superRefine((body, context) => {
+    if (
+      body.deliveryMethod === 'PICKUP' &&
+      body.requestedDeliveryDate === undefined
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['requestedDeliveryDate'],
+        message: 'Pickup orders require a requestedDeliveryDate',
+      });
+    }
+  });

@@ -340,6 +340,7 @@ async function prepare() {
     name: 'Chaos drill tank',
     unitCode: 'PCS',
     imageKey: `items/${productSku}.png`,
+    price: '500000',
     tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
   });
   if (product.status !== 201)

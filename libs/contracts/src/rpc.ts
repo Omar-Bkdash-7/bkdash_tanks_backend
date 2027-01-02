@@ -249,6 +249,8 @@ export const AUTH_USER_DELETE_RPC = 'auth.user.delete';
 export const AUTH_USERS_LIST_RPC = 'auth.users.list';
 /** Named in the catalog (12-events.md): notification to auth. */
 export const AUTH_USERS_BY_PERMISSION_RPC = 'auth.users.by-permission';
+/** Service-to-service (notification to auth): ACTIVE users of one role (customer push). */
+export const AUTH_USERS_BY_ROLE_RPC = 'auth.users.by-role';
 
 /** A catalog permission string on the wire (`module:action`, ≤ 60 chars).
  * Catalog MEMBERSHIP is validated by the handler against the shared
@@ -481,6 +483,27 @@ export const authUserRecipientSchema = z
 export type AuthUserRecipient = z.infer<typeof authUserRecipientSchema>;
 
 /**
+ * Service-to-service recipient read by role (notification → auth, P0.7):
+ * the ACTIVE users of one role with the ids and locales the push channel
+ * needs. No actor: this is a broker-internal read, not user management.
+ */
+export const authUsersByRoleMessageSchema = z
+  .object({ role: userRoleSchema })
+  .strict();
+
+export type AuthUsersByRoleMessage = z.infer<typeof authUsersByRoleMessageSchema>;
+
+export const authUsersByRoleResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    role: userRoleSchema,
+    users: z.array(authUserRecipientSchema),
+  })
+  .strict();
+
+export type AuthUsersByRoleResponse = z.infer<typeof authUsersByRoleResponseSchema>;
+
+/**
  * Service-to-service (`notification to auth`, 12-events.md): the email
  * addresses of ACTIVE holders of a permission — STAFF by explicit row,
  * ADMIN implicitly. NO actor: this is a broker-internal read, not user
@@ -536,4 +559,8 @@ export function parseUsersByPermissionMessage(
   value: unknown,
 ): AuthUsersByPermissionMessage {
   return authUsersByPermissionMessageSchema.parse(value);
+}
+
+export function parseUsersByRoleMessage(value: unknown): AuthUsersByRoleMessage {
+  return authUsersByRoleMessageSchema.parse(value);
 }

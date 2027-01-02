@@ -66,6 +66,29 @@ export async function signImageUrl(
   }
 }
 
+/** Signs many image keys in one storage call; a failure never breaks a read. */
+export async function signImageUrlMap(
+  storage: ItemImageStorage,
+  imageKeys: readonly string[],
+): Promise<Map<string, string | null>> {
+  const keys = [...new Set(imageKeys)];
+  const result = new Map<string, string | null>();
+  if (keys.length === 0) return result;
+  try {
+    if (storage.signedUrls !== undefined) {
+      const signed = await storage.signedUrls(keys);
+      for (const key of keys) result.set(key, signed.get(key) ?? null);
+    } else {
+      const urls = await Promise.all(keys.map((key) => storage.signedUrl(key)));
+      keys.forEach((key, index) => result.set(key, urls[index] ?? null));
+    }
+  } catch (error) {
+    recordImageStorageFailure('sign', error);
+    for (const key of keys) result.set(key, null);
+  }
+  return result;
+}
+
 /** Best-effort removal of an object the row no longer points at. */
 export async function removeStoredImage(
   storage: ItemImageStorage,

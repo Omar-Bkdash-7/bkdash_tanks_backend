@@ -7,11 +7,13 @@ import {
   parseUserSetPermissionsMessage,
   parseUserSetStatusMessage,
   parseUsersByPermissionMessage,
+  parseUsersByRoleMessage,
   parseUsersListMessage,
   type AuthUserCreateResponse,
   type AuthUserSetPermissionsResponse,
   type AuthUserSetStatusResponse,
   type AuthUsersByPermissionResponse,
+  type AuthUsersByRoleResponse,
   type AuthUsersListResponse,
 } from '@bkdash/contracts';
 import { isPermission, type Permission } from '@bkdash/common';
@@ -450,6 +452,24 @@ export class UserAdminRpcHandlers {
       permission: message.permission,
       emails: users.map((user) => user.email),
       users,
+    };
+  }
+
+  async handleByRole(raw: unknown): Promise<AuthUsersByRoleResponse> {
+    const message = parseUsersByRoleMessage(raw);
+    const users = await this.prisma.user.findMany({
+      where: { role: message.role, status: 'ACTIVE' },
+      select: { id: true, email: true, locale: true },
+      orderBy: { email: 'asc' },
+    });
+    return {
+      ok: true,
+      role: message.role,
+      users: users.map((user) => ({
+        userId: user.id,
+        email: user.email,
+        locale: user.locale,
+      })),
     };
   }
 

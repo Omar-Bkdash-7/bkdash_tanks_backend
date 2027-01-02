@@ -251,7 +251,7 @@ login_customer() { # login_customer EMAIL EXPECTED_STATUS
 
 refuse_order() { # refuse_order TOKEN LABEL
   local token="$1" label="$2" body
-  body="{\"currency\":\"$BASE_CURRENCY\",\"deliveryMethod\":\"PICKUP\",\"lines\":[{\"itemId\":\"$ITEM_ID\",\"quantity\":\"1\"}]}"
+  body="{\"currency\":\"$BASE_CURRENCY\",\"deliveryMethod\":\"PICKUP\",\"requestedDeliveryDate\":\"$PICKUP_DATE\",\"lines\":[{\"itemId\":\"$ITEM_ID\",\"quantity\":\"1\"}]}"
   with_key POST /v1/me/orders "$body" "$token" "staging-smoke-$label-$STAMP"
   [ "$STATUS" = "409" ] || die "$label order create: expected 409, got $STATUS --- $BODY"
   printf '%s' "$BODY" | grep -q 'customer_inactive' ||
@@ -260,12 +260,13 @@ refuse_order() { # refuse_order TOKEN LABEL
 }
 
 STAMP="$(date +%s)-${RANDOM}"
+PICKUP_DATE="$(date +%F)"
 
 say "4/8 CUSTOMER ACTIVE --- read the catalog, place and cancel an order"
 login_customer "$ACTIVE_CUSTOMER_EMAIL" ACTIVE
 ACTIVE_TOKEN="$CUSTOMER_TOKEN"
 with_key POST /v1/me/orders \
-  "{\"currency\":\"$BASE_CURRENCY\",\"deliveryMethod\":\"PICKUP\",\"lines\":[{\"itemId\":\"$ITEM_ID\",\"quantity\":\"1\"}]}" \
+  "{\"currency\":\"$BASE_CURRENCY\",\"deliveryMethod\":\"PICKUP\",\"requestedDeliveryDate\":\"$PICKUP_DATE\",\"lines\":[{\"itemId\":\"$ITEM_ID\",\"quantity\":\"1\"}]}" \
   "$CUSTOMER_TOKEN" "staging-smoke-$STAMP"
 [ "$STATUS" = "201" ] || die "order create: expected 201, got $STATUS --- $BODY"
 ORDER_ID="$(json_string "$BODY" orderId)"
