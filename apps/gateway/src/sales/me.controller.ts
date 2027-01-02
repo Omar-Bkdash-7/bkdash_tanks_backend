@@ -429,6 +429,12 @@ export class MeController {
     description: 'Matches the SKU or the name.',
   })
   @ApiQuery({
+    name: 'categoryId',
+    required: false,
+    schema: { type: 'string', format: 'uuid' },
+    description: 'Only priced items in this inventory category.',
+  })
+  @ApiQuery({
     name: 'limit',
     required: false,
     schema: { type: 'integer', minimum: 1, maximum: 200, default: 100 },
@@ -441,10 +447,11 @@ export class MeController {
       @ApiResponse({
     status: 200,
     description:
-      'The catalog: { customerId, priceListId, priceListCode, items, total, ' +
-      'limit, offset }, each item carrying `availability` (onHand, reserved, ' +
-      'available) or `null` when inventory does not know that item, plus ' +
-      '`imageKey` and the signed `imageUrl` (both `null` without an image).',
+      'The catalog: { customerId, priceListId, priceListCode, items, unpriced, ' +
+      'categories, total, limit, offset }, each item carrying `availability` ' +
+      '(onHand, reserved, available) or `null` when inventory does not know that ' +
+      'item, plus `categoryId`, `imageKey` and the signed `imageUrl` (both `null` ' +
+      'without an image).',
     schema: zodBodySchema(catalogResponseSchema),
   })
   @ApiResponse({

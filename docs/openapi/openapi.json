@@ -7434,6 +7434,16 @@
             }
           },
           {
+            "name": "categoryId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Only priced items in this inventory category."
+          },
+          {
             "name": "search",
             "required": false,
             "in": "query",
@@ -7455,7 +7465,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The catalog: { customerId, priceListId, priceListCode, items, total, limit, offset }, each item carrying `availability` (onHand, reserved, available) or `null` when inventory does not know that item, plus `imageKey` and the signed `imageUrl` (both `null` without an image).",
+            "description": "The catalog: { customerId, priceListId, priceListCode, items, unpriced, categories, total, limit, offset }, each item carrying `availability` (onHand, reserved, available) or `null` when inventory does not know that item, plus `categoryId`, `imageKey` and the signed `imageUrl` (both `null` without an image).",
             "content": {
               "application/json": {
                 "schema": {
