@@ -33,7 +33,15 @@ import { priceDocumentLines } from '../pricing/document-pricing.js';
 import type { OrderItemsResolver } from '../pricing/order-items-resolver.js';
 import { recordStatus } from '../audit/status-history.js';
 
-type OrderRow = Prisma.SalesOrderGetPayload<{ include: { lines: true } }>;
+type OrderRow = Prisma.SalesOrderGetPayload<{
+  include: {
+    lines: true;
+    customer: { select: { name: true; code: true; email: true } };
+  };
+}>;
+
+/** The buyer's display fields travel with every order snapshot. */
+const customerSelect = { select: { name: true, code: true, email: true } } as const;
 
 /** One idempotency scope per order write; the key is the client's header. */
 const CREATE_SCOPE = 'sales.orders.create';
@@ -220,7 +228,7 @@ export class OrderService {
             })),
           },
         },
-        include: { lines: true },
+        include: { lines: true, customer: customerSelect },
       });
 
       await recordStatus(tx, {
@@ -266,7 +274,7 @@ export class OrderService {
           ? {}
           : { customerId: message.customerId }),
       },
-      include: { lines: { orderBy: { lineNo: 'asc' } } },
+      include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
     });
     if (order === null) {
       return { ok: false, reason: 'not_found' };
@@ -275,6 +283,7 @@ export class OrderService {
   }
 
   async list(message: OrdersListMessage): Promise<OrdersListResponse> {
+    const like = { contains: message.search, mode: 'insensitive' as const };
     const where: Prisma.SalesOrderWhereInput = {
       ...(message.customerId === undefined
         ? {}
@@ -285,20 +294,19 @@ export class OrderService {
         ? {}
         : {
             OR: [
-              { orderNo: { contains: message.search, mode: 'insensitive' } },
-              {
-                customerNote: {
-                  contains: message.search,
-                  mode: 'insensitive',
-                },
-              },
+              { orderNo: like },
+              { customerNote: like },
+              { customer: { is: { name: like } } },
+              { customer: { is: { code: like } } },
+              { customer: { is: { phone: like } } },
+              { customer: { is: { email: like } } },
             ],
           }),
     };
     const [orders, total] = await Promise.all([
       this.prisma.salesOrder.findMany({
         where,
-        include: { lines: { orderBy: { lineNo: 'asc' } } },
+        include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
         orderBy: [{ orderDate: 'desc' }, { orderNo: 'desc' }],
         take: message.limit,
         skip: message.offset,
@@ -362,7 +370,7 @@ export class OrderService {
           updatedBy: message.actor.userId,
           version: { increment: 1 },
         },
-        include: { lines: { orderBy: { lineNo: 'asc' } } },
+        include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
       });
       await recordStatus(tx, {
         entityType: 'SalesOrder',
@@ -447,7 +455,7 @@ export class OrderService {
           updatedBy: message.actor.userId,
           version: { increment: 1 },
         },
-        include: { lines: { orderBy: { lineNo: 'asc' } } },
+        include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
       });
       await recordStatus(tx, {
         entityType: 'SalesOrder',
@@ -518,7 +526,7 @@ export class OrderService {
           updatedBy: message.actor.userId,
           version: { increment: 1 },
         },
-        include: { lines: { orderBy: { lineNo: 'asc' } } },
+        include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
       });
       await recordStatus(tx, {
         entityType: 'SalesOrder',
@@ -619,7 +627,7 @@ export class OrderService {
         id: orderId,
         ...(customerId === undefined ? {} : { customerId }),
       },
-      include: { lines: { orderBy: { lineNo: 'asc' } } },
+      include: { lines: { orderBy: { lineNo: 'asc' } }, customer: customerSelect },
     });
   }
 }
@@ -637,6 +645,9 @@ function toSnapshot(order: OrderRow): OrderSnapshot {
     orderId: order.id,
     orderNo: order.orderNo,
     customerId: order.customerId,
+    customerName: order.customer.name,
+    customerCode: order.customer.code,
+    customerEmail: order.customer.email,
     status: order.status,
     source: order.source,
     reservationStatus: order.reservationStatus,

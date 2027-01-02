@@ -18,6 +18,8 @@ import {
   INVENTORY_ITEMS_IMAGES_UPLOAD_RPC,
   INVENTORY_ITEMS_LIST_RPC,
   INVENTORY_ITEMS_UPDATE_RPC,
+  SALES_PRICE_LISTS_LIST_RPC,
+  SALES_PRICE_LISTS_UPSERT_ITEM_RPC,
   itemArchiveMessageSchema,
   itemArchiveResponseSchema,
   itemCreateMessageSchema,
@@ -29,6 +31,10 @@ import {
   itemTypeSchema,
   itemUpdateMessageSchema,
   itemUpdateResponseSchema,
+  priceListItemUpsertMessageSchema,
+  priceListItemUpsertResponseSchema,
+  priceListsListMessageSchema,
+  priceListsListResponseSchema,
   tankSpecFieldsSchema,
   itemsListMessageSchema,
   itemsListResponseSchema,
@@ -43,10 +49,14 @@ import {
   type ItemUpdateResponse,
   type ItemsListMessage,
   type ItemsListResponse,
+  type PriceListItemUpsertResponse,
+  type PriceListsListMessage,
+  type PriceListsListResponse,
 } from '@bkdash/contracts';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { RequirePermissions } from '../auth/permissions.decorator.js';
 import { ImageUploadRoute } from '../throttle/throttler.setup.js';
+import { CONFIG, type AppConfig } from '@bkdash/common';
 import { DOMAIN_RPC, ITEM_LIST_CACHE } from '../tokens.js';
 import type { DomainRpcPort } from '../domain/domain-rpc.port.js';
 import { actorOf } from '../identity/identity.request-context.js';
@@ -126,6 +136,17 @@ const createItemBodySchema = z
       .min(1)
       .max(200)
       .regex(/^items\//, 'must be an item image key'),
+    /**
+     * The sale price in the deployment's base currency, written to the
+     * default price list in the same request as the finished-good create.
+     * Required for FINISHED_GOOD so no factory product exists without a price.
+     */
+    price: z
+      .string()
+      .trim()
+      .regex(/^\d{1,12}(\.\d{1,6})?$/, 'must be a price with at most six decimals')
+      .refine((value) => Number(value) > 0, 'must be greater than zero')
+      .optional(),
     tankSpec: tankSpecFieldsSchema.optional(),
   })
   .strict()
@@ -136,6 +157,14 @@ const createItemBodySchema = z
   .refine(
     (body) => body.type === 'FINISHED_GOOD' || body.tankSpec === undefined,
     'tankSpec applies to FINISHED_GOOD items only',
+  )
+  .refine(
+    (body) => body.type !== 'FINISHED_GOOD' || body.price !== undefined,
+    { path: ['price'], message: 'a sale price is required for a FINISHED_GOOD' },
+  )
+  .refine(
+    (body) => body.type === 'FINISHED_GOOD' || body.price === undefined,
+    { path: ['price'], message: 'price applies to FINISHED_GOOD items only' },
   );
 
 type CreateItemBody = z.infer<typeof createItemBodySchema>;
@@ -149,6 +178,7 @@ const CREATE_ITEM_EXAMPLE = {
   groupCode: 'TANKS',
   minStockLevel: '0',
   imageKey: 'items/018f0000-0000-7cc2-9d3e-0000000000b1.png',
+  price: '500000',
   tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
 };
 
@@ -159,6 +189,7 @@ export class ItemsController {
   constructor(
     @Inject(DOMAIN_RPC) private readonly rpc: DomainRpcPort,
     @Inject(ITEM_LIST_CACHE) private readonly cache: ItemListCachePort,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
   @Get()
@@ -241,7 +272,10 @@ export class ItemsController {
   @RequirePermissions('inventory:adjust')
   @ApiOperation({ summary: 'Create a catalogue item' })
   @ApiBody({
-    description: 'The item; the service derives allowNegative from type',
+    description:
+      'The item; the service derives allowNegative from type. A FINISHED_GOOD ' +
+      'must carry price and tankSpec: price is written to the active default ' +
+      'price list in the base currency, and the item is archived if that write fails.',
     examples: { tank: { summary: 'A 1000 L tank', value: CREATE_ITEM_EXAMPLE } },
     schema: zodBodySchema(createItemBodySchema),
   })
@@ -257,17 +291,80 @@ export class ItemsController {
     body: CreateItemBody,
     @CurrentUser() claims: AccessTokenClaims | undefined,
   ): Promise<{ item: ItemSnapshot }> {
+    const { price, ...item } = body;
     const response = await this.rpc.call<ItemCreateResponse>({
       queue: INVENTORY_ITEMS_CREATE_RPC,
       request: itemCreateMessageSchema,
-      payload: { ...body, actor: actorOf(claims) } satisfies ItemCreateMessage,
+      payload: { ...item, actor: actorOf(claims) } satisfies ItemCreateMessage,
       response: itemCreateResponseSchema,
     });
     await this.cache.clear();
     if (!response.ok) {
       throwRefusal(response.reason);
     }
+    if (body.type === 'FINISHED_GOOD' && price !== undefined) {
+      try {
+        await this.setDefaultPrice(response.item.itemId, price, claims);
+      } catch (error) {
+        // Never leave a finished good without a price: undo the create when
+        // the price cannot be written, then report the failure.
+        await this.archiveQuietly(response.item.itemId, claims);
+        await this.cache.clear();
+        throw error;
+      }
+    }
     return { item: response.item };
+  }
+
+  /** Writes the opening sale price to the active default price list. */
+  private async setDefaultPrice(
+    itemId: string,
+    price: string,
+    claims: AccessTokenClaims | undefined,
+  ): Promise<void> {
+    const listPayload: PriceListsListMessage = { includeInactive: false, limit: 200, offset: 0 };
+    const lists = await this.rpc.call<PriceListsListResponse>({
+      queue: SALES_PRICE_LISTS_LIST_RPC,
+      request: priceListsListMessageSchema,
+      payload: listPayload,
+      response: priceListsListResponseSchema,
+    });
+    const defaultList = lists.priceLists.find((list) => list.isDefault);
+    if (defaultList === undefined) {
+      throwRefusal('service_unavailable', 'No active default price list is configured');
+    }
+    const response = await this.rpc.call<PriceListItemUpsertResponse>({
+      queue: SALES_PRICE_LISTS_UPSERT_ITEM_RPC,
+      request: priceListItemUpsertMessageSchema,
+      payload: {
+        actor: actorOf(claims),
+        priceListId: defaultList.priceListId,
+        items: [
+          { itemId, currency: this.config.baseCurrency, minQty: '1', unitPrice: price },
+        ],
+      },
+      response: priceListItemUpsertResponseSchema,
+    });
+    if (!response.ok) {
+      throwRefusal(response.reason);
+    }
+  }
+
+  /** Best-effort compensation for a finished good whose price write failed. */
+  private async archiveQuietly(
+    itemId: string,
+    claims: AccessTokenClaims | undefined,
+  ): Promise<void> {
+    try {
+      await this.rpc.call({
+        queue: INVENTORY_ITEMS_ARCHIVE_RPC,
+        request: itemArchiveMessageSchema,
+        payload: { itemId, actor: actorOf(claims) },
+        response: itemArchiveResponseSchema,
+      });
+    } catch {
+      // The original price failure is the error the caller needs to see.
+    }
   }
 
   @Post('images')

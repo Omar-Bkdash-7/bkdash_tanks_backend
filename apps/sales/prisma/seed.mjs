@@ -43,6 +43,60 @@ const WALKIN = {
   priceListCode: 'RETAIL',
 };
 
+// Demo retail prices (SYP) for the starter inventory catalogue. The inventory
+// seed creates these SKUs; the default price list needs a row for each of
+// them, otherwise `/v1/me/catalog` (which reads the price list) is empty while
+// the staff inventory list shows the whole catalogue. A row is only inserted
+// when the item exists in inventory and has no price on the default list yet
+// (ON CONFLICT DO NOTHING), so operator prices are never overwritten.
+const DEMO_PRICES_SYP = {
+  'TNK-H-500-BLU': '850000',
+  'TNK-H-1000-BLU': '1450000',
+  'TNK-V-1000-BLK': '1350000',
+  'TNK-V-2000-BLU': '2500000',
+  'TNK-V-5000-BLU': '5900000',
+  'TNK-HC-5000-WHT': '7200000',
+  'TNK-TR-9000-WHT': '11500000',
+  'TNK-UG-3000-BLU': '4200000',
+  'TNK-SEP-3000-WHT': '4800000',
+  'TNK-CHM-1000-WHT': '3100000',
+  'RM-PE-LLDPE': '14000',
+  'RM-PE-HDPE': '14500',
+  'RM-MB-CARBON': '21000',
+  'RM-MB-UV': '26000',
+  'RM-MB-CACO3': '9500',
+  'RM-ADD-AO': '34000',
+  'RM-INSERT-BRASS-12': '6500',
+  'RM-PLUG-BRASS-34': '9000',
+  'RM-LID-THREADED': '7500',
+  'RM-GASKET-EPDM': '1500',
+  'CN-FILM-STRETCH': '18000',
+  'CN-DIESEL': '12500',
+  'CN-OIL-HYD': '45000',
+  'CN-OIL-ENGINE': '42000',
+  'CN-BEARING-6204': '38000',
+  'CN-CLAMP-SET': '85000',
+  'TR-WATER-PUMP-750': '950000',
+  'TR-HOSE-25M': '120000',
+  'TR-VALVE-BALL-1': '65000',
+  'TR-IBC-1000': '2400000',
+  'TR-GATE-VALVE-2': '135000',
+  'TR-JERRYCAN-20L': '95000',
+  'TR-DRUM-200L': '380000',
+  'TR-PIPE-NIPPLE-1': '25000',
+};
+
+// Fallback demo price for an active inventory item whose SKU is not in the
+// map above (for example an item added from the staff app in a dev database):
+// every factory product must appear in the customer catalogue, so the default
+// list gets a price row for each active item.
+const FALLBACK_PRICE_SYP_BY_TYPE = {
+  FINISHED_GOOD: '500000',
+  RAW_MATERIAL: '10000',
+  CONSUMABLE: '12000',
+  TRADED_GOOD: '200000',
+};
+
 const CUSTOMER_TYPES = new Set(['WHOLESALE', 'RETAIL', 'WALK_IN']);
 const CUSTOMER_STATUSES = new Set([
   'PENDING_APPROVAL',
@@ -132,6 +186,48 @@ try {
       retail.rows[0].id,
     ],
   );
+
+  // Price the starter catalogue on the default list when the inventory
+  // connection is known. Without it the seed still creates the lists; the
+  // catalogue rows are simply left to the operator.
+  const inventoryUrl = (process.env.INVENTORY_DATABASE_URL ?? '').trim();
+  if (inventoryUrl !== '') {
+    const inventoryPool = new pg.Pool({ connectionString: inventoryUrl, max: 1 });
+    try {
+      const items = await inventoryPool.query(
+        `SELECT id, sku, name, type, unit_code FROM items
+          WHERE is_active = true ORDER BY sku`,
+      );
+      const defaultList = await pool.query(
+        'SELECT id FROM price_lists WHERE is_default = true ORDER BY created_at ASC LIMIT 1',
+      );
+      if (defaultList.rows.length === 0) {
+        console.log('seed: no default price list — catalogue prices skipped');
+      } else {
+        const priceListId = defaultList.rows[0].id;
+        let created = 0;
+        for (const item of items.rows) {
+          const price = DEMO_PRICES_SYP[item.sku] ?? FALLBACK_PRICE_SYP_BY_TYPE[item.type];
+          if (price === undefined) continue;
+          const result = await pool.query(
+            `INSERT INTO price_list_items
+               (id, price_list_id, item_id, item_sku, item_name, currency, min_qty, unit_price, updated_at)
+             VALUES ($1, $2, $3, $4, $5, 'SYP', 1, $6, now())
+             ON CONFLICT (price_list_id, item_id, currency, min_qty) DO NOTHING
+             RETURNING id`,
+            [uuidV7(), priceListId, item.id, item.sku, item.name, price],
+          );
+          created += result.rows.length;
+        }
+        console.log(
+          `seed: ${created} catalogue price row(s) added to the default price list ` +
+            `(${items.rows.length} inventory item(s) checked)`,
+        );
+      }
+    } finally {
+      await inventoryPool.end();
+    }
+  }
 
   const lists = await pool.query('SELECT count(*)::int AS n FROM price_lists');
   const defaults = await pool.query(

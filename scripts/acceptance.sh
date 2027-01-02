@@ -271,7 +271,7 @@ raw_id="$(jfield "$raw" '.item.itemId')"
 
 # A FINISHED_GOOD must carry its tank specification (contract refine), which is
 # what production and the tank-cost report read.
-fg="$(request POST /items "{\"sku\":\"FG-$RUN_ID\",\"type\":\"FINISHED_GOOD\",\"name\":\"Finished good $RUN_ID\",\"unitCode\":\"PCS\",\"imageKey\":\"items/fg-$RUN_ID.png\",${category_field}\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"grey\"}}")" || true
+fg="$(request POST /items "{\"sku\":\"FG-$RUN_ID\",\"type\":\"FINISHED_GOOD\",\"name\":\"Finished good $RUN_ID\",\"unitCode\":\"PCS\",\"imageKey\":\"items/fg-$RUN_ID.png\",${category_field}\"price\":\"500000\",\"tankSpec\":{\"capacityLiters\":1000,\"shape\":\"VERTICAL_CYLINDER\",\"color\":\"grey\"}}")" || true
 expect_status 201 'finished good created' || true
 fg_id="$(jfield "$fg" '.item.itemId')"
 

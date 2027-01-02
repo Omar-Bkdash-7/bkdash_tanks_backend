@@ -26,7 +26,9 @@ import {
 import { z } from 'zod';
 import {
   INVENTORY_AVAILABILITY_CHECK_RPC,
+  INVENTORY_CATEGORIES_LIST_RPC,
   INVENTORY_ITEMS_IMAGES_RPC,
+  INVENTORY_ITEMS_LIST_RPC,
   SALES_CATALOG_ITEMS_RPC,
   SALES_CUSTOMERS_DELETION_CHECK_RPC,
   SALES_CUSTOMERS_ME_RPC,
@@ -37,7 +39,11 @@ import {
   SALES_ORDERS_LIST_RPC,
   availabilityCheckMessageSchema,
   availabilityCheckResponseSchema,
+  categoriesListMessageSchema,
+  categoriesListResponseSchema,
   itemImagesMessageSchema,
+  itemsListMessageSchema,
+  itemsListResponseSchema,
   itemImagesResponseSchema,
   catalogItemsMessageSchema,
   catalogItemsResponseSchema,
@@ -60,9 +66,11 @@ import {
   type AccessTokenClaims,
   type AvailabilityCheckResponse,
   type CatalogItem,
+  type CategoriesListResponse,
   type CatalogItemsResponse,
   type CatalogItemsMessage,
   type ItemImagesResponse,
+  type ItemsListResponse,
   type CustomerMeMessage,
   type CustomerMeResponse,
   type CustomerDeletionCheckMessage,
@@ -149,6 +157,7 @@ const KEY_DESCRIPTION =
 const ORDER_EXAMPLE = {
   currency: 'SYP',
   deliveryMethod: 'PICKUP',
+  requestedDeliveryDate: '2027-01-15',
   lines: [{ itemId: '018f0000-0000-7cc2-9d3e-0000000000a1', quantity: '3' }],
 };
 
@@ -420,6 +429,12 @@ export class MeController {
     description: 'Matches the SKU or the name.',
   })
   @ApiQuery({
+    name: 'categoryId',
+    required: false,
+    schema: { type: 'string', format: 'uuid' },
+    description: 'Only priced items in this inventory category.',
+  })
+  @ApiQuery({
     name: 'limit',
     required: false,
     schema: { type: 'integer', minimum: 1, maximum: 200, default: 100 },
@@ -432,10 +447,11 @@ export class MeController {
       @ApiResponse({
     status: 200,
     description:
-      'The catalog: { customerId, priceListId, priceListCode, items, total, ' +
-      'limit, offset }, each item carrying `availability` (onHand, reserved, ' +
-      'available) or `null` when inventory does not know that item, plus ' +
-      '`imageKey` and the signed `imageUrl` (both `null` without an image).',
+      'The catalog: { customerId, priceListId, priceListCode, items, unpriced, ' +
+      'categories, total, limit, offset }, each item carrying `availability` ' +
+      '(onHand, reserved, available) or `null` when inventory does not know that ' +
+      'item, plus `categoryId`, `imageKey` and the signed `imageUrl` (both `null` ' +
+      'without an image).',
     schema: zodBodySchema(catalogResponseSchema),
   })
   @ApiResponse({
@@ -464,8 +480,11 @@ export class MeController {
         } | null;
         imageKey: string | null;
         imageUrl: string | null;
+        categoryId: string | null;
       }
     >;
+    unpriced: Array<{ itemId: string; itemSku: string; itemName: string }>;
+    categories: Array<{ categoryId: string; name: string }>;
     total: number;
     limit: number;
     offset: number;
@@ -473,28 +492,53 @@ export class MeController {
     const customer = await this.account(claims);
     const conversionRate = conversionRateOf(this.exchangeRates, this.config);
     const payload: CatalogItemsMessage = {
-      ...query,
       customerId: customer.customerId,
+      ...(query.currency === undefined ? {} : { currency: query.currency }),
+      ...(query.search === undefined ? {} : { search: query.search }),
+      limit: query.limit,
+      offset: query.offset,
       ...(conversionRate === undefined ? {} : { conversionRate }),
     };
-    const catalog = await this.rpc.call<CatalogItemsResponse>({
-      queue: SALES_CATALOG_ITEMS_RPC,
-      request: catalogItemsMessageSchema,
-      payload,
-      response: catalogItemsResponseSchema,
-    });
-    if (!catalog.ok) {
-      throwRefusal(catalog.reason);
-    }
-    const [availability, images] = await Promise.all([
-      this.availabilityOf(catalog.items),
-      this.imagesOf(catalog.items),
+    // Read the whole priced list so the category filter and unpriced check see
+    // every priced item, then return only the requested page.
+    const [catalog, categoryInfo] = await Promise.all([
+      this.allPricedItems(payload),
+      this.categoryInfoOf(),
     ]);
+    // The customer app sells only what the factory produces: priced rows for
+    // raw materials, consumables or traded goods never reach it, even when a
+    // price list still carries them.
+    const sellable = catalog.items.filter((item) =>
+      categoryInfo.finishedIds.has(item.itemId),
+    );
+    const pricedIds = new Set(sellable.map((item) => item.itemId));
+    const filtered =
+      query.categoryId === undefined
+        ? sellable
+        : sellable.filter(
+            (item) => categoryInfo.byItem.get(item.itemId) === query.categoryId,
+          );
+    const pageItems = filtered.slice(query.offset, query.offset + query.limit);
+    const [availability, images] = await Promise.all([
+      this.availabilityOf(pageItems),
+      this.imagesOf(pageItems),
+    ]);
+    const unpriced = this.unpricedOf(
+      categoryInfo.finished,
+      pricedIds,
+      query.search,
+      query.categoryId,
+    );
+    const usedCategories = new Set(
+      sellable
+        .map((item) => categoryInfo.byItem.get(item.itemId))
+        .filter((id): id is string => id !== undefined),
+    );
     return {
       customerId: catalog.customerId,
       priceListId: catalog.priceListId,
       priceListCode: catalog.priceListCode,
-      items: catalog.items.map((item) => {
+      items: pageItems.map((item) => {
         const image = images.get(item.itemId);
         return {
           ...item,
@@ -503,12 +547,155 @@ export class MeController {
           availability: availability.known.get(item.itemId) ?? null,
           imageKey: image?.imageKey ?? null,
           imageUrl: image?.imageUrl ?? null,
+          categoryId: categoryInfo.byItem.get(item.itemId) ?? null,
         };
       }),
-      total: catalog.total,
-      limit: catalog.limit,
-      offset: catalog.offset,
+      unpriced,
+      categories: categoryInfo.categories
+        .filter((category) => usedCategories.has(category.categoryId))
+        .map((category) => ({ categoryId: category.categoryId, name: category.name })),
+      total: filtered.length,
+      limit: query.limit,
+      offset: query.offset,
     };
+  }
+
+  /**
+   * Active factory-made items (FINISHED_GOOD), their categories and the active
+   * categories. Only these items may appear in the customer catalogue. The
+   * item list is read first and its failure propagates, so an inventory outage
+   * stays a 502 instead of an empty shelf; the category chips are a convenience
+   * and may degrade on their own.
+   */
+  private async categoryInfoOf(): Promise<{
+    byItem: Map<string, string>;
+    categories: Array<{ categoryId: string; name: string; sortOrder: number }>;
+    finishedIds: Set<string>;
+    finished: Array<{
+      itemId: string;
+      sku: string;
+      name: string;
+      nameEn: string | null;
+      categoryId: string | null;
+    }>;
+  }> {
+    const byItem = new Map<string, string>();
+    const finishedIds = new Set<string>();
+    const finished: Array<{
+      itemId: string;
+      sku: string;
+      name: string;
+      nameEn: string | null;
+      categoryId: string | null;
+    }> = [];
+    const categories: Array<{ categoryId: string; name: string; sortOrder: number }> = [];
+    for (let offset = 0; offset < 20 * 100; offset += 100) {
+      const reply = await this.rpc.call<ItemsListResponse>({
+        queue: INVENTORY_ITEMS_LIST_RPC,
+        request: itemsListMessageSchema,
+        payload: { type: 'FINISHED_GOOD', includeArchived: false, limit: 100, offset },
+        response: itemsListResponseSchema,
+      });
+      for (const item of reply.items) {
+        finishedIds.add(item.itemId);
+        if (item.categoryId != null) byItem.set(item.itemId, item.categoryId);
+        finished.push({
+          itemId: item.itemId,
+          sku: item.sku,
+          name: item.name,
+          nameEn: item.nameEn,
+          categoryId: item.categoryId,
+        });
+      }
+      if (offset + reply.items.length >= reply.total || reply.items.length === 0) break;
+    }
+    try {
+      for (let offset = 0; offset < 20 * 100; offset += 100) {
+        const reply = await this.rpc.call<CategoriesListResponse>({
+          queue: INVENTORY_CATEGORIES_LIST_RPC,
+          request: categoriesListMessageSchema,
+          payload: { includeInactive: false, limit: 100, offset },
+          response: categoriesListResponseSchema,
+        });
+        for (const category of reply.categories) {
+          categories.push({
+            categoryId: category.categoryId,
+            name: category.name,
+            sortOrder: category.sortOrder,
+          });
+        }
+        if (offset + reply.categories.length >= reply.total || reply.categories.length === 0) break;
+      }
+    } catch {
+      // Category chips are a convenience; a catalog with prices still works.
+    }
+    categories.sort(
+      (left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name),
+    );
+    return { byItem, categories, finishedIds, finished };
+  }
+
+  /** Every priced row of the customer's list matching the query, page by page. */
+  private async allPricedItems(
+    payload: CatalogItemsMessage,
+  ): Promise<Extract<CatalogItemsResponse, { ok: true }>> {
+    const pageSize = 200;
+    const first = await this.rpc.call<CatalogItemsResponse>({
+      queue: SALES_CATALOG_ITEMS_RPC,
+      request: catalogItemsMessageSchema,
+      payload: { ...payload, limit: pageSize, offset: 0 },
+      response: catalogItemsResponseSchema,
+    });
+    if (!first.ok) {
+      throwRefusal(first.reason);
+    }
+    const items = [...first.items];
+    while (items.length < first.total && items.length < 5_000) {
+      const next = await this.rpc.call<CatalogItemsResponse>({
+        queue: SALES_CATALOG_ITEMS_RPC,
+        request: catalogItemsMessageSchema,
+        payload: { ...payload, limit: pageSize, offset: items.length },
+        response: catalogItemsResponseSchema,
+      });
+      if (!next.ok) {
+        throwRefusal(next.reason);
+      }
+      if (next.items.length === 0) break;
+      items.push(...next.items);
+    }
+    return { ...first, items };
+  }
+
+  /**
+   * Active factory-made items with no price row in the customer's list. It
+   * reuses the item snapshots already read for the category map, so naming
+   * these items costs no extra broker round trip.
+   */
+  private unpricedOf(
+    finished: ReadonlyArray<{
+      itemId: string;
+      sku: string;
+      name: string;
+      nameEn: string | null;
+      categoryId: string | null;
+    }>,
+    pricedIds: ReadonlySet<string>,
+    search: string | undefined,
+    categoryId: string | undefined,
+  ): Array<{ itemId: string; itemSku: string; itemName: string }> {
+    const needle = search?.toLowerCase();
+    return finished
+      .filter((item) => {
+        if (pricedIds.has(item.itemId)) return false;
+        if (categoryId !== undefined && item.categoryId !== categoryId) return false;
+        if (needle === undefined) return true;
+        return (
+          item.sku.toLowerCase().includes(needle) ||
+          item.name.toLowerCase().includes(needle) ||
+          (item.nameEn?.toLowerCase().includes(needle) ?? false)
+        );
+      })
+      .map((item) => ({ itemId: item.itemId, itemSku: item.sku, itemName: item.name }));
   }
 
   @Get('orders')
@@ -565,7 +752,9 @@ export class MeController {
     summary: 'Place an order: it starts REQUESTED and staff are alerted',
     description:
       'The source is the gateway’s (CUSTOMER_APP) and the customer is the ' +
-      'session’s. A manual unitPrice is refused: the catalog prices the line.',
+      'session’s. A manual unitPrice is refused: the catalog prices the line. ' +
+      'A PICKUP order must include requestedDeliveryDate so the factory knows ' +
+      'when it is coming; a DELIVERY order may omit it.',
   })
   @ApiBody({
     schema: zodBodySchema(createOrderBodySchema),

@@ -134,7 +134,7 @@ describe('exchange-rate history paging (integration)', () => {
     // Same `effectiveAt`, two ids: only `id` can order these two.
     await addRate('USD', '15250', instant(3), '0190f0aa-0000-7000-8000-000000000001');
     await addRate('USD', '15260', instant(3), '0190f0aa-0000-7000-8000-000000000002');
-    await addRate('USD', '17000', new Date('2027-01-01T00:00:00.000Z'));
+    await addRate('USD', '17000', new Date('2037-01-01T00:00:00.000Z'));
   });
 
   afterAll(async () => {
@@ -273,12 +273,12 @@ describe('exchange-rate history paging (integration)', () => {
     expect(log.rates[0]).toMatchObject({
       currency: 'USD',
       rate: '17000',
-      effectiveAt: '2027-01-01T00:00:00.000Z',
+      effectiveAt: '2037-01-01T00:00:00.000Z',
     });
 
     const current = await rates.current({});
     const usd = current.rates.find((rate) => rate.currency === 'USD');
-    // 2027 is still a queued rate: today's screens price from 2026-11-20.
+    // 2037 is still a queued rate: today's screens price from 2026-11-20.
     expect(usd?.effectiveAt).toBe(instant(6).toISOString());
     expect(current.rates.map((rate) => rate.currency).sort()).toEqual([
       'EUR',

@@ -625,6 +625,56 @@ const ITEMS = [
   },
 ];
 
+// Opening stock of the starter catalogue, in each item's unit. The demo needs
+// stock on hand so the customer catalogue, cart and order flow can be tried end
+// to end instead of showing every row as out of stock. A cost is derived from
+// the item type only for the weighted-average balance of the demo ledger; real
+// purchase invoices replace it in production.
+const OPENING_STOCK = {
+  'TNK-H-500-BLU': 18,
+  'TNK-H-1000-BLU': 14,
+  'TNK-V-1000-BLK': 20,
+  'TNK-V-2000-BLU': 12,
+  'TNK-V-5000-BLU': 6,
+  'TNK-HC-5000-WHT': 4,
+  'TNK-TR-9000-WHT': 3,
+  'TNK-UG-3000-BLU': 5,
+  'TNK-SEP-3000-WHT': 5,
+  'TNK-CHM-1000-WHT': 7,
+  'RM-PE-LLDPE': 1200,
+  'RM-PE-HDPE': 800,
+  'RM-MB-CARBON': 150,
+  'RM-MB-UV': 120,
+  'RM-MB-CACO3': 600,
+  'RM-ADD-AO': 100,
+  'RM-INSERT-BRASS-12': 500,
+  'RM-PLUG-BRASS-34': 400,
+  'RM-LID-THREADED': 300,
+  'RM-GASKET-EPDM': 800,
+  'CN-FILM-STRETCH': 250,
+  'CN-DIESEL': 1500,
+  'CN-OIL-HYD': 300,
+  'CN-OIL-ENGINE': 250,
+  'CN-BEARING-6204': 80,
+  'CN-CLAMP-SET': 25,
+  'TR-WATER-PUMP-750': 40,
+  'TR-HOSE-25M': 60,
+  'TR-VALVE-BALL-1': 150,
+  'TR-IBC-1000': 10,
+  'TR-GATE-VALVE-2': 90,
+  'TR-JERRYCAN-20L': 60,
+  'TR-DRUM-200L': 35,
+  'TR-PIPE-NIPPLE-1': 200,
+};
+const DEFAULT_OPENING_QTY = 50;
+const OPENING_COST_SYP_BY_TYPE = {
+  FINISHED_GOOD: '500000',
+  RAW_MATERIAL: '10000',
+  CONSUMABLE: '12000',
+  TRADED_GOOD: '200000',
+};
+const OPENING_DOC_NO = 'SEED-OPENING';
+
 const SEED_IMAGES_DIR = fileURLToPath(new URL('./seed-images/', import.meta.url));
 const DEFAULT_SUPABASE_BUCKET = 'bkdash-item-images';
 
@@ -918,6 +968,7 @@ try {
 
   let itemsCreated = 0;
   let itemsRepaired = 0;
+  const itemIdsBySku = new Map();
   for (const item of ITEMS) {
     const categoryId = categoryByName.get(`en:${item.category.toLowerCase()}`);
     if (!categoryId) {
@@ -965,6 +1016,7 @@ try {
         throw new Error(`item ${item.sku} disappeared after insert`);
       }
     }
+    itemIdsBySku.set(item.sku, itemId);
     if (item.tankSpec) {
       const spec = item.tankSpec;
       await pool.query(
@@ -987,6 +1039,90 @@ try {
           spec.warrantyMonths ?? null,
         ],
       );
+    }
+  }
+
+  // Opening stock: one confirmed OPENING adjustment, its lines, the balances
+  // and the matching ledger movements, all in one transaction. The seeded
+  // document number makes the step idempotent: a second run leaves the stocks
+  // (and any later movements) untouched.
+  const opening = await pool.query(
+    'SELECT id FROM stock_adjustments WHERE doc_no = $1',
+    [OPENING_DOC_NO],
+  );
+  if (opening.rows.length > 0) {
+    console.log(`seed: opening stock already present (${OPENING_DOC_NO}) - left untouched`);
+  } else {
+    const adjustmentId = uuidV7();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO stock_adjustments
+           (id, doc_no, type, status, reason, business_date, version, confirmed_at, created_at, updated_at)
+         VALUES ($1, $2, 'OPENING'::"AdjustmentType", 'CONFIRMED'::"DocStatus",
+                 'Seed opening stock', CURRENT_DATE, 1, now(), now(), now())`,
+        [adjustmentId, OPENING_DOC_NO],
+      );
+      await client.query(
+        `INSERT INTO status_history (id, entity_type, entity_id, from_status, to_status, created_at)
+         VALUES ($1, 'StockAdjustment', $2, 'DRAFT', 'CONFIRMED', now())`,
+        [uuidV7(), adjustmentId],
+      );
+      let lineNo = 0;
+      for (const item of ITEMS) {
+        const itemId = itemIdsBySku.get(item.sku);
+        if (!itemId) continue;
+        const quantity = OPENING_STOCK[item.sku] ?? DEFAULT_OPENING_QTY;
+        const unitCost = OPENING_COST_SYP_BY_TYPE[item.type] ?? '0';
+        const value = (Number(quantity) * Number(unitCost)).toFixed(4);
+        // An existing balance (a database seeded before opening stock
+        // existed) already owns that item's quantity: leave it untouched
+        // instead of writing an adjustment line with no matching movement.
+        const balance = await client.query(
+          `INSERT INTO stock_balances
+             (item_id, on_hand, reserved, avg_cost_base, value_base, last_movement_at, version)
+           VALUES ($1, $2, 0, $3, $4, now(), 1)
+           ON CONFLICT (item_id) DO NOTHING
+           RETURNING item_id`,
+          [itemId, quantity, unitCost, value],
+        );
+        if (balance.rows.length === 0) continue;
+        const lineId = uuidV7();
+        lineNo += 1;
+        await client.query(
+          `INSERT INTO stock_adjustment_lines
+             (id, adjustment_id, item_id, line_no, system_qty, counted_qty, delta_qty, unit_cost_base, note)
+           VALUES ($1, $2, $3, $4, 0, $5, $5, $6, 'Seed opening stock')`,
+          [lineId, adjustmentId, itemId, lineNo, quantity, unitCost],
+        );
+        await client.query(
+          `INSERT INTO stock_movements
+             (id, item_id, type, quantity, unit_cost_base, value_base, balance_after,
+              avg_cost_after, source_type, source_id, source_line_id, idempotency_key,
+              business_date, occurred_at, note)
+           VALUES ($1, $2, 'OPENING'::"MovementType", $3, $4, $5, $3, $4,
+                   'STOCK_ADJUSTMENT'::"StockSourceType", $6, $7, $8,
+                   CURRENT_DATE, now(), 'Seed opening stock')`,
+          [
+            uuidV7(),
+            itemId,
+            quantity,
+            unitCost,
+            value,
+            adjustmentId,
+            lineId,
+            `STOCK_ADJUSTMENT:${adjustmentId}:${lineId}:1`,
+          ],
+        );
+      }
+      await client.query('COMMIT');
+      console.log(`seed: opening stock created for ${lineNo} item(s)`);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
   }
 

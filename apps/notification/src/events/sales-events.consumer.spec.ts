@@ -59,6 +59,7 @@ function makeConsumer(): {
       permission === 'sales:write'
         ? [{ userId: STAFF_USER_ID, email: 'ops@bkdash.test', locale: 'en' }]
         : [],
+    customers: async () => [{ userId: USER_ID, email: 'customer@example.com', locale: 'en' }],
   };
   const consumer = new SalesEventsConsumer(
     {} as ConfirmChannel,
@@ -173,6 +174,36 @@ describe('SalesEventsConsumer push events (P0.7)', () => {
       }),
     );
     expect(pushes).toHaveLength(0);
+  });
+
+  it('a new finished item notifies active customers; internal items are ignored', async () => {
+    const { consumer, pushes } = makeConsumer();
+    const itemEvent = (changeType: string, type: string) =>
+      envelope('inventory.item.changed.v1', {
+        itemId: ITEM_ID,
+        changeType,
+        sku: 'TANK-1000',
+        name: 'Tank 1000 L',
+        type,
+        unitCode: 'PCS',
+      });
+
+    await handle(consumer, itemEvent('CREATED', 'RAW_MATERIAL'));
+    await handle(consumer, itemEvent('CREATED', 'CONSUMABLE'));
+    await handle(consumer, itemEvent('UPDATED', 'FINISHED_GOOD'));
+    expect(pushes).toHaveLength(0);
+
+    await handle(consumer, itemEvent('CREATED', 'FINISHED_GOOD'));
+    expect(pushes).toEqual([
+      {
+        template: 'ITEM_CREATED',
+        userId: USER_ID,
+        params: {},
+        data: { type: 'ITEM_CREATED', itemId: ITEM_ID },
+        sourceEventId: EVENT_ID,
+        correlationId: expect.any(String),
+      },
+    ]);
   });
 
   it('a rejected sales invoice push goes to staff; other rejections are ignored', async () => {

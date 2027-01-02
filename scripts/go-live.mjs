@@ -651,6 +651,7 @@ async function planItems() {
           ...(isBlank(values.groupcode) ? {} : { groupCode: values.groupcode }),
           ...(minStockLevel === undefined ? {} : { minStockLevel }),
           imageKey,
+          ...(type === 'FINISHED_GOOD' ? { price: '500000' } : {}),
         });
         if (response.status !== 201) {
           return { outcome: 'failed', message: reasonOf(response) };

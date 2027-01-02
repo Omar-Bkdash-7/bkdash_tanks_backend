@@ -199,6 +199,7 @@ export function prepareSale(token, options = {}) {
       name: 'Load test tank',
       unitCode: 'PCS',
       imageKey: `items/${sku}.png`,
+      price: '500000',
       tankSpec: { capacityLiters: 1000, shape: 'VERTICAL_CYLINDER', color: 'blue' },
     },
     token,

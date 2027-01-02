@@ -11,7 +11,10 @@ import {
   type Provider,
 } from '@nestjs/common';
 import { LOGGER } from '@bkdash/common';
-import { INVENTORY_MOVEMENTS_REJECTED_EVENT } from '@bkdash/contracts';
+import {
+  INVENTORY_ITEM_CHANGED_EVENT,
+  INVENTORY_MOVEMENTS_REJECTED_EVENT,
+} from '@bkdash/contracts';
 import {
   CorrelationIdMiddleware,
   ConfigModule,
@@ -43,7 +46,11 @@ import {
   OTP_SEND_QUEUE,
   OtpSendCommandConsumer,
 } from './otp-command/otp-command.consumer.js';
-import { SalesEventsConsumer } from './events/sales-events.consumer.js';
+import {
+  NOTIFICATION_INVENTORY_DLQ,
+  NOTIFICATION_INVENTORY_QUEUE,
+  SalesEventsConsumer,
+} from './events/sales-events.consumer.js';
 import { AuthStaffRecipients } from './events/staff-recipients.js';
 import { DeviceService } from './devices/device.service.js';
 import {
@@ -207,21 +214,28 @@ export class SalesEventsRunner
         {
           consumer: 'notification',
           producer: 'inventory',
-          patterns: [INVENTORY_MOVEMENTS_REJECTED_EVENT],
+          patterns: [INVENTORY_MOVEMENTS_REJECTED_EVENT, INVENTORY_ITEM_CHANGED_EVENT],
         },
       ],
     });
     const rpcClient = new RpcClient(channel);
     await rpcClient.start();
-    const consumer = new SalesEventsConsumer(
+    const recipients = new AuthStaffRecipients({ client: rpcClient });
+    const consumer = new SalesEventsConsumer(channel, notifications, recipients);
+    const inventoryConsumer = new SalesEventsConsumer(
       channel,
       notifications,
-      new AuthStaffRecipients({ client: rpcClient }),
+      recipients,
+      undefined,
+      NOTIFICATION_INVENTORY_QUEUE,
+      NOTIFICATION_INVENTORY_DLQ,
     );
     const consumerTag = await consumer.start();
+    const inventoryConsumerTag = await inventoryConsumer.start();
 
     return {
       stop: async () => {
+        await inventoryConsumer.stop(inventoryConsumerTag).catch(() => undefined);
         await consumer.stop(consumerTag).catch(() => undefined);
         await rpcClient.stop().catch(() => undefined);
         await channel.close().catch(() => undefined);

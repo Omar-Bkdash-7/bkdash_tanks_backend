@@ -22,6 +22,8 @@ export interface ItemImageStorage {
   remove(key: string): Promise<void>;
   /** A presigned GET URL, or null when storage is not configured. */
   signedUrl(key: string): Promise<string | null>;
+  /** Many presigned GET URLs in one call, keyed by image key. */
+  signedUrls?(keys: readonly string[]): Promise<Map<string, string | null>>;
 }
 
 /** How long a signed image link stays valid (seconds). */
@@ -56,6 +58,10 @@ export class DisabledItemImageStorage implements ItemImageStorage {
 
   async signedUrl(): Promise<string | null> {
     return null;
+  }
+
+  async signedUrls(keys: readonly string[]): Promise<Map<string, string | null>> {
+    return new Map(keys.map((key) => [key, null]));
   }
 }
 
@@ -199,6 +205,14 @@ export class MinioItemImageStorage implements ItemImageStorage {
       { expiresIn: this.urlTtlSeconds },
     );
   }
+
+  async signedUrls(keys: readonly string[]): Promise<Map<string, string | null>> {
+    const result = new Map<string, string | null>();
+    for (const key of new Set(keys)) {
+      result.set(key, await this.signedUrl(key));
+    }
+    return result;
+  }
 }
 
 export interface SupabaseItemImageStorageOptions {
@@ -247,6 +261,8 @@ export class SupabaseItemImageStorage implements ItemImageStorage {
   private readonly urlTtlSeconds: number;
   private readonly fetchImpl: typeof fetch;
   private bucketReady?: Promise<void>;
+  /** Signed URLs stay valid for the configured TTL; reuse them until near expiry. */
+  private readonly signedCache = new Map<string, { url: string; expiresAt: number }>();
 
   constructor(options: SupabaseItemImageStorageOptions) {
     const projectUrl = parseSupabaseProjectUrl(options.url);
@@ -329,6 +345,11 @@ export class SupabaseItemImageStorage implements ItemImageStorage {
     }
   }
 
+  private resolveSigned(signed: string): string {
+    if (/^https?:\/\//i.test(signed)) return signed;
+    return `${this.storageUrl}${signed.startsWith('/') ? '' : '/'}${signed}`;
+  }
+
   async signedUrl(key: string): Promise<string | null> {
     const response = await this.request(`/object/sign/${this.objectPath(key)}`, {
       method: 'POST',
@@ -351,8 +372,64 @@ export class SupabaseItemImageStorage implements ItemImageStorage {
     if (typeof signed !== 'string' || signed === '') {
       throw new Error('item image sign failed: invalid response');
     }
-    if (/^https?:\/\//i.test(signed)) return signed;
-    return `${this.storageUrl}${signed.startsWith('/') ? '' : '/'}${signed}`;
+    return this.resolveSigned(signed);
+  }
+
+  /**
+   * Signs many keys with ONE Supabase request and caches the answers until
+   * shortly before they expire. Per-key signing was one network round trip
+   * per row, which made a 35-item list slower than the RPC timeout.
+   */
+  async signedUrls(keys: readonly string[]): Promise<Map<string, string | null>> {
+    const result = new Map<string, string | null>();
+    const now = Date.now();
+    const missing: string[] = [];
+    for (const key of new Set(keys)) {
+      const hit = this.signedCache.get(key);
+      if (hit !== undefined && hit.expiresAt > now) {
+        result.set(key, hit.url);
+      } else {
+        missing.push(key);
+      }
+    }
+    if (missing.length === 0) return result;
+
+    const response = await this.request(`/object/sign/${encodeURIComponent(this.bucket)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresIn: this.urlTtlSeconds, paths: missing }),
+    });
+    if (!response.ok) {
+      throw new Error(`item image sign failed: HTTP ${response.status}`);
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error('item image sign failed: invalid response');
+    }
+    if (!Array.isArray(payload)) {
+      throw new Error('item image sign failed: invalid response');
+    }
+
+    const marginSeconds = Math.min(300, Math.floor(this.urlTtlSeconds / 2));
+    const expiresAt = now + Math.max(0, this.urlTtlSeconds - marginSeconds) * 1000;
+    for (const entry of payload) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const rawPath = (entry as { path?: unknown }).path;
+      const signed = (entry as { signedURL?: unknown }).signedURL;
+      if (typeof rawPath !== 'string' || typeof signed !== 'string' || signed === '') continue;
+      const prefix = `${this.bucket}/`;
+      const key = rawPath.startsWith(prefix) ? rawPath.slice(prefix.length) : rawPath;
+      if (!missing.includes(key)) continue;
+      const url = this.resolveSigned(signed);
+      result.set(key, url);
+      if (expiresAt > now) this.signedCache.set(key, { url, expiresAt });
+    }
+    for (const key of missing) {
+      if (!result.has(key)) result.set(key, null);
+    }
+    return result;
   }
 }
 

@@ -12,7 +12,7 @@ import type {
   ItemImageUploadResponse,
 } from '@bkdash/contracts';
 import type { ItemType, Prisma } from '../generated/prisma/client.js';
-import { removeStoredImage, signImageUrl, storeUploadedImage } from './image-upload.js';
+import { removeStoredImage, signImageUrl, signImageUrlMap, storeUploadedImage } from './image-upload.js';
 import { DisabledItemImageStorage, type ItemImageStorage } from './item-image.storage.js';
 
 /** Structural surface the category service needs. */
@@ -177,9 +177,15 @@ export class CategoriesService {
       this.prisma.itemCategory.count({ where }),
     ]);
 
+    const imageUrls = await signImageUrlMap(
+      this.storage,
+      rows.flatMap((row) => (row.imageKey === null ? [] : [row.imageKey])),
+    );
     return {
       ok: true,
-      categories: await Promise.all(rows.map((row) => this.snapshotOf(row))),
+      categories: rows.map((row) =>
+        toCategorySnapshot(row, row.imageKey === null ? null : (imageUrls.get(row.imageKey) ?? null)),
+      ),
       total,
       limit: message.limit,
       offset: message.offset,

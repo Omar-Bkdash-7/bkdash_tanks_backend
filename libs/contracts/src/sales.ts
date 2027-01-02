@@ -771,6 +771,10 @@ export const orderSnapshotSchema = z
     orderId: z.uuid(),
     orderNo: z.string().min(1).max(30),
     customerId: z.uuid(),
+    /** Display snapshot of the buyer, so staff never see only an id or email. */
+    customerName: z.string().max(160).nullable().optional(),
+    customerCode: z.string().max(20).nullable().optional(),
+    customerEmail: z.string().max(254).nullable().optional(),
     status: orderStatusSchema,
     source: orderSourceSchema,
     reservationStatus: orderSyncStatusSchema,
@@ -877,7 +881,7 @@ export const ordersListMessageSchema = z
     customerId: z.uuid().optional(),
     status: orderStatusSchema.optional(),
     source: orderSourceSchema.optional(),
-    /** Matches the order number or the customer note. */
+    /** Matches the order number, the customer note, or the buyer (name, code, phone, email). */
     search: z.string().trim().min(1).max(120).optional(),
     limit: z.int().min(1).max(200).default(50),
     offset: z.int().min(0).default(0),

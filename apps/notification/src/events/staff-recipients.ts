@@ -1,6 +1,8 @@
 import {
   AUTH_USERS_BY_PERMISSION_RPC,
+  AUTH_USERS_BY_ROLE_RPC,
   type AuthUsersByPermissionResponse,
+  type AuthUsersByRoleResponse,
 } from '@bkdash/contracts';
 import type { RpcClient } from '@bkdash/messaging';
 
@@ -21,6 +23,8 @@ export interface StaffRecipients {
   emails(permission: string): Promise<string[]>;
   /** Optional for older callers/tests: without it alerts fall back to e-mail only. */
   users?(permission: string): Promise<StaffUser[]>;
+  /** ACTIVE customer accounts with push devices; optional for older fakes. */
+  customers?(): Promise<StaffUser[]>;
 }
 
 /** `auth.users.by-permission` over the broker. */
@@ -39,6 +43,15 @@ export class AuthStaffRecipients implements StaffRecipients {
   async users(permission: string): Promise<StaffUser[]> {
     const response = await this.request(permission);
     return response.ok ? (response.users ?? []) : [];
+  }
+
+  async customers(): Promise<StaffUser[]> {
+    const response = await this.client.request<AuthUsersByRoleResponse>(
+      '',
+      AUTH_USERS_BY_ROLE_RPC,
+      { role: 'CUSTOMER' },
+    );
+    return response.ok ? response.users : [];
   }
 
   private async request(

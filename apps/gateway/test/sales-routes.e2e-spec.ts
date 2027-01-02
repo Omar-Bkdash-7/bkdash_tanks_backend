@@ -47,6 +47,7 @@ const ADMIN_SUB = '0190f0aa-0000-7000-8000-0000000000ad';
 const STAFF_SUB = '0190f0aa-0000-7000-8000-0000000000af';
 const READER_SUB = '0190f0aa-0000-7000-8000-0000000000ae';
 const SID = '0190f0aa-0000-7000-8000-0000000000c1';
+const PICKUP_DATE = '2026-12-15';
 
 const config: AppConfig = {
   port: 0,
@@ -195,7 +196,7 @@ describe('gateway sales routes (e2e)', () => {
     const item = await inventoryPrisma.item.create({
       data: {
         sku: 'E2E-SELL',
-        type: 'TRADED_GOOD',
+        type: 'FINISHED_GOOD',
         name: 'E2E sold item',
         unitCode: 'CARTON',
         allowNegative: false,
@@ -859,6 +860,7 @@ describe('gateway sales routes (e2e)', () => {
       .send({
         currency: 'SYP',
         deliveryMethod: 'PICKUP',
+        requestedDeliveryDate: PICKUP_DATE,
         lines: [{ itemId: state.itemId, quantity: '2' }],
       })
       .expect(201);
@@ -935,6 +937,7 @@ describe('gateway sales routes (e2e)', () => {
       .send({
         currency: 'SYP',
         deliveryMethod: 'PICKUP',
+        requestedDeliveryDate: PICKUP_DATE,
         lines: [{ itemId: state.itemId, quantity: '1', unitPrice: '1' }],
       });
     expect(priced.status).toBe(403);
@@ -957,6 +960,7 @@ describe('gateway sales routes (e2e)', () => {
         .send({
           currency: 'SYP',
           deliveryMethod: 'PICKUP',
+          requestedDeliveryDate: PICKUP_DATE,
           [field]: field === 'orderDate' ? '2026-12-01' : '1',
           lines: [{ itemId: state.itemId, quantity: '1' }],
         });
@@ -972,10 +976,26 @@ describe('gateway sales routes (e2e)', () => {
       .send({
         currency: 'SYP',
         deliveryMethod: 'PICKUP',
+        requestedDeliveryDate: PICKUP_DATE,
         lines: [{ itemId: state.itemId, quantity: '1', discountAmount: '5' }],
       });
     expect(lineDiscount.status).toBe(422);
     expect(lineDiscount.body.code).toBe('forbidden_field');
+
+    // Pickup needs a requested day so the factory knows when it is coming.
+    const undatedPickup = await http()
+      .post('/v1/me/orders')
+      .set('authorization', `Bearer ${meToken}`)
+      .send({
+        currency: 'SYP',
+        deliveryMethod: 'PICKUP',
+        lines: [{ itemId: state.itemId, quantity: '1' }],
+      });
+    expect(undatedPickup.status).toBe(400);
+    expect(undatedPickup.body.code).toBe('body_validation');
+    expect(undatedPickup.body.details.issues).toEqual([
+      expect.objectContaining({ path: 'requestedDeliveryDate', code: 'custom' }),
+    ]);
 
     // A signed-in user with no customer record has no account here.
     const unlinked = await http()
@@ -1051,6 +1071,7 @@ describe('gateway sales routes (e2e)', () => {
       .send({
         currency: 'SYP',
         deliveryMethod: 'PICKUP',
+        requestedDeliveryDate: PICKUP_DATE,
         lines: [{ itemId: state.itemId, quantity: '1' }],
       })
       .expect(201);
@@ -1095,6 +1116,7 @@ describe('gateway sales routes (e2e)', () => {
       .send({
         currency: 'SYP',
         deliveryMethod: 'PICKUP',
+        requestedDeliveryDate: PICKUP_DATE,
         lines: [{ itemId: state.itemId, quantity: '1' }],
       })
       .expect(201);
@@ -1139,7 +1161,7 @@ describe('gateway sales routes (e2e)', () => {
     expect(foreign.body.code).toBe('not_found');
   });
 
-  it('keeps one unknown item beside the rest of the catalog', async () => {
+  it('hides a priced item that inventory does not know or does not make', async () => {
     // A price row for an item inventory never had (archived after the price
     // was recorded): written straight into the sales schema, because the price
     // list route resolves names through inventory and would refuse it.
@@ -1161,33 +1183,19 @@ describe('gateway sales routes (e2e)', () => {
       .get('/v1/me/catalog')
       .set('authorization', `Bearer ${meToken}`)
       .expect(200);
-    expect(catalog.body.items).toHaveLength(2);
-
-    const byId = new Map(
-      (catalog.body.items as Array<{ itemId: string }>).map((item) => [
-        item.itemId,
-        item as {
-          itemId: string;
-          availability: {
-            onHand: string;
-            reserved: string;
-            available: string;
-          } | null;
-          imageKey: string | null;
-          imageUrl: string | null;
-        },
-      ]),
-    );
-    // The unknown line is null, and ONLY it: the known item kept its balance.
-    expect(byId.get(ghostItemId)?.availability).toBeNull();
-    expect(byId.get(ghostItemId)?.imageKey).toBeNull();
-    expect(byId.get(ghostItemId)?.imageUrl).toBeNull();
-    expect(byId.get(state.itemId)?.imageKey).toBeNull();
-    expect(byId.get(state.itemId)?.imageUrl).toBeNull();
-    expect(byId.get(state.itemId)?.availability).not.toBeNull();
-    expect(
-      Number(byId.get(state.itemId)?.availability?.available),
-    ).toBeGreaterThan(0);
+    // Only the active finished good stays; the unknown row is not sellable.
+    expect(catalog.body.items).toHaveLength(1);
+    const only = catalog.body.items[0] as {
+      itemId: string;
+      availability: { available: string } | null;
+      imageKey: string | null;
+      imageUrl: string | null;
+    };
+    expect(only.itemId).toBe(state.itemId);
+    expect(only.imageKey).toBeNull();
+    expect(only.imageUrl).toBeNull();
+    expect(only.availability).not.toBeNull();
+    expect(Number(only.availability?.available)).toBeGreaterThan(0);
   });
 
   it('answers 502 when inventory is silent, instead of an empty shelf', async () => {
